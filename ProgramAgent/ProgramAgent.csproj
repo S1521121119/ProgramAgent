@@ -48,7 +48,13 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="Utilities\ConfigManager.cs" />
+    <Compile Include="Utilities\FileUtils.cs" />
+    <Compile Include="Utilities\Logger.cs" />
     <Compile Include="Program.cs" />
+    <Compile Include="Utilities\LifecycleManager.cs" />
+    <Compile Include="Utilities\SystemUtils.cs" />
+    <Compile Include="Utilities\UpdateManager.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <ItemGroup>
