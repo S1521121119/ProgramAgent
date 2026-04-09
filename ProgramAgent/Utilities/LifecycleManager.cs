@@ -26,21 +26,34 @@ namespace ProgramAgent.Utilities
             }
 
             string processName = Path.GetFileNameWithoutExtension(programPath);
-            if (Process.GetProcessesByName(processName).Any())
+            var process = Process.GetProcessesByName(processName).FirstOrDefault();
+            if (process == null)
             {
-                Logger.LogError($"Program {processName} is already running. Agent exiting.");
-                Environment.Exit(1);
+                UpdateManager.ExecuteUpdate();
+                try
+                {
+                    _managedProcess = Process.Start(programPath);
+                    Logger.LogInfo($"Program started. PID: {_managedProcess.Id}");
+                    // [X] 啟動完成後更新 Config.ini 的 Status = Active。
+                    ConfigManager.Status = "Active";
+                }
+                catch (Exception ex)
+                {
+                    Logger.LogError($"Failed to start program: {ex.Message}");
+                }
             }
-
-            try
+            else
             {
-                _managedProcess = Process.Start(programPath);
-                Logger.LogInfo($"Program started. PID: {_managedProcess.Id}");
-                ConfigManager.Status = "Active";
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError($"Failed to start program: {ex.Message}");
+                _managedProcess = process;
+                Logger.LogInfo($"Program {processName} is already running. PID: {_managedProcess.Id}");
+                if (UpdateManager.CheckForUpdates())
+                {
+                    Logger.LogWarn("Updates available! Please restart the program to apply updates.");
+                }
+                else
+                {
+                    Logger.LogInfo("No updates needed.");
+                }
             }
         }
 

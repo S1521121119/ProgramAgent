@@ -12,61 +12,53 @@ namespace ProgramAgent.Utilities
     {
         private static readonly FileIniDataParser _parser = new FileIniDataParser();
 
-        public static void ExecuteUpdate()
+        public static bool CheckForUpdates()
         {
-            string remoteFolder = ConfigManager.RemoteFolder;
-            string localFolder = ConfigManager.LocalFolder;
-
-            if (string.IsNullOrEmpty(remoteFolder) || string.IsNullOrEmpty(localFolder))
+            if (!ValidateFolders(out string remoteFolder, out string localFolder, logErrors: false))
             {
-                Logger.LogInfo("RemoteFolder or LocalFolder not defined. Skipping update.");
-                return;
+                return false;
             }
 
-            if (!Directory.Exists(remoteFolder))
+            try
             {
-                Logger.LogError($"RemoteFolder not found: {remoteFolder}");
-                return;
+                // 使用 Any() 配合 yield return，只要找到一個需要更新的檔案就會提早結束掃描，提升效能
+                return GetPendingUpdates(remoteFolder, localFolder).Any();
+            }
+            catch (Exception ex)
+            {
+                Logger.LogError($"Check update failed: {ex.Message}");
+            }
+
+            return false;
+        }
+
+        public static bool ExecuteUpdate()
+        {
+            if (!ValidateFolders(out string remoteFolder, out string localFolder, logErrors: true))
+            {
+                Logger.LogInfo("Skipping update due to invalid folder configuration.");
+                return false;
             }
 
             Logger.LogInfo("Starting update check...");
 
             string zipPath = "";
+            string updateDetialReportPath = "";
             string tempUpdateDir = "TempUpdate";
-            List<UpdateItem> itemsToUpdate = new List<UpdateItem>();
-            long zipSize = 0;
 
             try
             {
-                var remoteFiles = GetFileList(remoteFolder);
-                var localFiles = GetFileList(localFolder);
-
-                foreach (var remoteFile in remoteFiles)
-                {
-                    string relativePath = remoteFile.Key;
-                    string remoteFullPath = remoteFile.Value;
-                    string localFullPath = Path.Combine(localFolder, relativePath);
-
-                    if (!File.Exists(localFullPath))
-                    {
-                        itemsToUpdate.Add(new UpdateItem { Action = "New", RelativePath = relativePath, RemotePath = remoteFullPath, LocalPath = localFullPath });
-                    }
-                    else if (ShouldUpdate(remoteFullPath, localFullPath))
-                    {
-                        itemsToUpdate.Add(new UpdateItem { Action = "Replace", RelativePath = relativePath, RemotePath = remoteFullPath, LocalPath = localFullPath });
-                    }
-                }
+                List<UpdateItem> itemsToUpdate = GetPendingUpdates(remoteFolder, localFolder).ToList();
 
                 if (itemsToUpdate.Count == 0)
                 {
                     Logger.LogInfo("No updates needed.");
-                    GenerateSummaryReport("Success", "", 0, 0, "", 0);
-                    return;
+                    return false;
                 }
 
                 Logger.LogInfo($"Found {itemsToUpdate.Count} items to update.");
 
-                // File Lock Check
+                // 1. File Lock Check
                 foreach (var item in itemsToUpdate.Where(i => i.Action == "Replace"))
                 {
                     if (FileUtils.IsFileLocked(item.LocalPath))
@@ -74,33 +66,37 @@ namespace ProgramAgent.Utilities
                         string lockMsg = $"File is locked: {item.LocalPath}. Aborting update.";
                         Logger.LogError(lockMsg);
                         GenerateUpdateReport(itemsToUpdate, "Fail", lockMsg);
-                        GenerateSummaryReport("Fail", lockMsg, 0, 0, "", 0);
-                        return;
+                        GenerateSummaryReport("Fail", lockMsg, 0, 0, "", "");
+                        return false;
                     }
                 }
 
-                // Backup and Temp Store
-                if (Directory.Exists(tempUpdateDir)) Directory.Delete(tempUpdateDir, true);
-                Directory.CreateDirectory(tempUpdateDir);
+                // 2. Backup and Temp Store
 
-                string dailyDir = Path.Combine("AgentLog", DateTime.Now.ToString("yyyy"), DateTime.Now.ToString("MM"), DateTime.Now.ToString("dd"));
-                Directory.CreateDirectory(dailyDir);
-
-                string zipName = $"{new DirectoryInfo(localFolder).Name}_{DateTime.Now:yyyyMMddHHmmssfff}.zip";
-                zipPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, dailyDir, zipName);
-
-                using (ZipArchive archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                if (itemsToUpdate.Where(i => i.Action == "Replace").Any())
                 {
-                    foreach (var item in itemsToUpdate.Where(i => i.Action == "Replace"))
-                    {
-                        archive.CreateEntryFromFile(item.LocalPath, item.RelativePath);
-                        item.BackupArchive = zipPath;
-                    }
-                }
-                zipSize = new FileInfo(zipPath).Length;
-                Logger.LogInfo($"Backup created: {zipPath}");
+                    if (Directory.Exists(tempUpdateDir)) Directory.Delete(tempUpdateDir, true);
+                    Directory.CreateDirectory(tempUpdateDir);
 
-                // Download/Merge to TempUpdate
+                    string dailyDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "AgentLog", DateTime.Now.ToString("yyyy"), DateTime.Now.ToString("MM"), DateTime.Now.ToString("dd"));
+                    Directory.CreateDirectory(dailyDir);
+
+                    string zipName = $"{new DirectoryInfo(localFolder).Name}_{DateTime.Now:yyyyMMddHHmmssfff}.zip";
+                    zipPath = Path.Combine(dailyDir, zipName);
+
+                    using (ZipArchive archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                    {
+                        foreach (var item in itemsToUpdate.Where(i => i.Action == "Replace"))
+                        {
+                            archive.CreateEntryFromFile(item.LocalPath, item.RelativePath);
+                            item.BackupArchive = zipPath;
+                        }
+                    }
+
+                    Logger.LogInfo($"Backup created: {zipPath}");
+                }
+
+                // 3. Download/Merge to TempUpdate
                 foreach (var item in itemsToUpdate)
                 {
                     string tempPath = Path.Combine(tempUpdateDir, item.RelativePath);
@@ -113,10 +109,11 @@ namespace ProgramAgent.Utilities
                     else
                     {
                         File.Copy(item.RemotePath, tempPath, true);
+                        File.SetLastWriteTime(tempPath, File.GetLastWriteTime(item.RemotePath));
                     }
                 }
 
-                // Apply
+                // 4. Apply
                 foreach (var item in itemsToUpdate)
                 {
                     string tempPath = Path.Combine(tempUpdateDir, item.RelativePath);
@@ -129,25 +126,28 @@ namespace ProgramAgent.Utilities
                     else
                     {
                         File.Copy(tempPath, item.LocalPath, true);
+                        // Sync LastWriteTime to avoid repeated updates due to Forced Update condition
+                        File.SetLastWriteTime(item.LocalPath, File.GetLastWriteTime(item.RemotePath));
                     }
                     item.FileSize = new FileInfo(item.LocalPath).Length;
                     item.Hash = FileUtils.GetSha256(item.LocalPath);
                 }
 
-                GenerateUpdateReport(itemsToUpdate, "Success", "");
+                updateDetialReportPath = GenerateUpdateReport(itemsToUpdate, "Success", "");
 
                 int iniCount = itemsToUpdate.Count(i => i.RelativePath.EndsWith(".ini", StringComparison.OrdinalIgnoreCase));
                 int overwriteCount = itemsToUpdate.Count - iniCount;
-                GenerateSummaryReport("Success", "", overwriteCount, iniCount, zipPath, zipSize);
+                GenerateSummaryReport("Success", "", overwriteCount, iniCount, updateDetialReportPath, zipPath);
 
                 Logger.LogInfo("Update completed successfully.");
 
                 if (Directory.Exists(tempUpdateDir)) Directory.Delete(tempUpdateDir, true);
+                return true;
             }
             catch (Exception ex)
             {
                 Logger.LogError($"Update failed: {ex.Message}");
-                GenerateSummaryReport("Fail", ex.Message, 0, 0, zipPath, zipSize);
+                GenerateSummaryReport("Fail", ex.Message, 0, 0, updateDetialReportPath, zipPath);
 
                 if (!string.IsNullOrEmpty(zipPath) && File.Exists(zipPath))
                 {
@@ -170,10 +170,53 @@ namespace ProgramAgent.Utilities
                         Logger.LogError($"Restoration failed: {restoreEx.Message}");
                     }
                 }
+                return false;
             }
             finally
             {
                 if (Directory.Exists(tempUpdateDir)) Directory.Delete(tempUpdateDir, true);
+            }
+        }
+
+        private static bool ValidateFolders(out string remoteFolder, out string localFolder, bool logErrors)
+        {
+            remoteFolder = ConfigManager.RemoteFolder;
+            localFolder = ConfigManager.LocalFolder;
+
+            if (string.IsNullOrEmpty(remoteFolder) || string.IsNullOrEmpty(localFolder))
+            {
+                if (logErrors) Logger.LogInfo("RemoteFolder or LocalFolder not defined.");
+                return false;
+            }
+
+            if (!Directory.Exists(remoteFolder))
+            {
+                if (logErrors) Logger.LogError($"RemoteFolder not found: {remoteFolder}");
+                return false;
+            }
+
+            return true;
+        }
+
+        private static IEnumerable<UpdateItem> GetPendingUpdates(string remoteFolder, string localFolder)
+        {
+            var remoteFiles = GetFileList(remoteFolder);
+            // 注意：不抓取 localFiles 迴圈，因為可以直接用 Path.Combine 檢查本機檔案是否存在
+
+            foreach (var remoteFile in remoteFiles)
+            {
+                string relativePath = remoteFile.Key;
+                string remoteFullPath = remoteFile.Value;
+                string localFullPath = Path.Combine(localFolder, relativePath);
+
+                if (!File.Exists(localFullPath))
+                {
+                    yield return new UpdateItem { Action = "New", RelativePath = relativePath, RemotePath = remoteFullPath, LocalPath = localFullPath };
+                }
+                else if (ShouldUpdate(remoteFullPath, localFullPath))
+                {
+                    yield return new UpdateItem { Action = "Replace", RelativePath = relativePath, RemotePath = remoteFullPath, LocalPath = localFullPath };
+                }
             }
         }
 
@@ -201,6 +244,19 @@ namespace ProgramAgent.Utilities
                 return false;
             }
 
+            FileInfo remoteInfo = new FileInfo(remotePath);
+            FileInfo localInfo = new FileInfo(localPath);
+
+            if (remoteInfo.LastWriteTime != localInfo.LastWriteTime)
+            {
+                return true;
+            }
+
+            if (remoteInfo.Length != localInfo.Length)
+            {
+                return true;
+            }
+
             return FileUtils.GetSha256(remotePath) != FileUtils.GetSha256(localPath);
         }
 
@@ -223,9 +279,9 @@ namespace ProgramAgent.Utilities
             _parser.WriteFile(outputPath, targetIni);
         }
 
-        private static void GenerateUpdateReport(List<UpdateItem> items, string overallStatus, string overallMemo)
+        private static string GenerateUpdateReport(List<UpdateItem> items, string overallStatus, string overallMemo)
         {
-            string dailyDir = Path.Combine("AgentLog", DateTime.Now.ToString("yyyy"), DateTime.Now.ToString("MM"), DateTime.Now.ToString("dd"));
+            string dailyDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "AgentLog", DateTime.Now.ToString("yyyy"), DateTime.Now.ToString("MM"), DateTime.Now.ToString("dd"));
             Directory.CreateDirectory(dailyDir);
             string reportPath = Path.Combine(dailyDir, $"UpdateReportDetail_{DateTime.Now:yyyyMMddHHmmss}.csv");
 
@@ -243,9 +299,10 @@ namespace ProgramAgent.Utilities
 
             File.WriteAllText(reportPath, csv.ToString(), Encoding.UTF8);
             Logger.LogInfo($"Detail update report generated: {reportPath}");
+            return reportPath;
         }
 
-        private static void GenerateSummaryReport(string result, string errorMsg, int overwriteCount, int iniCount, string backupPath, long backupSize)
+        private static void GenerateSummaryReport(string result, string errorMsg, int overwriteCount, int iniCount, string detailReportPath, string backupPath)
         {
             string reportPath = "./UpdateReport.csv";
             bool exists = File.Exists(reportPath);
@@ -254,13 +311,15 @@ namespace ProgramAgent.Utilities
             if (!exists)
             {
                 csv.Append('\uFEFF'); // BOM
-                csv.AppendLine("Date,Time,Result,ErrorMessage,OverwriteCount,IniChangeCount,BackupPath,BackupSize");
+                csv.AppendLine("Date,Time,Result,ErrorMessage,OverwriteCount,IniChangeCount,BackupHash,BackupSize,BackupPath,DetailReportPath");
             }
 
             string date = DateTime.Now.ToString("yyyy/MM/dd");
             string time = DateTime.Now.ToString("HH:mm:ss");
+            var backupSize = File.Exists(backupPath) ? new FileInfo(backupPath).Length : 0;
+            var backupHash = File.Exists(backupPath) ? FileUtils.GetSha256(backupPath) : "";
 
-            csv.AppendLine($"{FileUtils.EscapeCsv(date)},{FileUtils.EscapeCsv(time)},{FileUtils.EscapeCsv(result)},{FileUtils.EscapeCsv(errorMsg)},{overwriteCount},{iniCount},{FileUtils.EscapeCsv(backupPath)},{backupSize}");
+            csv.AppendLine($"{FileUtils.EscapeCsv(date)},{FileUtils.EscapeCsv(time)},{FileUtils.EscapeCsv(result)},{FileUtils.EscapeCsv(errorMsg)},{overwriteCount},{iniCount},{backupHash},{backupSize},{FileUtils.EscapeCsv(backupPath)},{FileUtils.EscapeCsv(detailReportPath)}");
 
             File.AppendAllText(reportPath, csv.ToString(), Encoding.UTF8);
             Logger.LogInfo("Summary update report updated.");

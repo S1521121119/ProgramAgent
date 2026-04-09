@@ -28,7 +28,7 @@ namespace ProgramAgent.Utilities
             {
                 File.AppendAllText(_systemLogPath, logLine + Environment.NewLine);
 
-                string dailyDir = Path.Combine("AgentLog", DateTime.Now.ToString("yyyy"), DateTime.Now.ToString("MM"), DateTime.Now.ToString("dd"));
+                string dailyDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "AgentLog", DateTime.Now.ToString("yyyy"), DateTime.Now.ToString("MM"), DateTime.Now.ToString("dd"));
                 Directory.CreateDirectory(dailyDir);
                 string dailyLogPath = Path.Combine(dailyDir, $"SystemLog_{DateTime.Now:yyyyMMdd}.txt");
                 File.AppendAllText(dailyLogPath, logLine + Environment.NewLine);
