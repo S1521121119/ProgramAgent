@@ -16,12 +16,14 @@ namespace ProgramAgent.Utilities
             if (string.IsNullOrEmpty(programPath))
             {
                 Logger.LogInfo("No ProgramPath defined. Skipping program start.");
+                UpdateManager.ExecuteUpdate();
                 return;
             }
 
             if (!File.Exists(programPath))
             {
                 Logger.LogError($"ProgramPath not found: {programPath}");
+                UpdateManager.ExecuteUpdate();
                 return;
             }
 
@@ -34,8 +36,7 @@ namespace ProgramAgent.Utilities
                 {
                     _managedProcess = Process.Start(programPath);
                     Logger.LogInfo($"Program started. PID: {_managedProcess.Id}");
-                    // [X] 啟動完成後更新 Config.ini 的 Status = Active。
-                    ConfigManager.Status = "Active";
+                    ConfigManager.ProgramStatus = Status.Active;
                 }
                 catch (Exception ex)
                 {
@@ -60,7 +61,7 @@ namespace ProgramAgent.Utilities
         public static void Monitor()
         {
             ConfigManager.Reload();
-            string currentConfigStatus = ConfigManager.Status;
+            var currentConfigStatus = ConfigManager.ProgramStatus;
 
             if (_managedProcess != null)
             {
@@ -68,12 +69,12 @@ namespace ProgramAgent.Utilities
                 {
                     Logger.LogInfo("Managed program has exited.");
                     _managedProcess = null;
-                    ConfigManager.Status = "Inactive";
+                    ConfigManager.ProgramStatus = Status.Inactive;
                 }
-                else if (currentConfigStatus == "Inactive")
+                else if (currentConfigStatus == Status.Inactive)
                 {
                     Logger.LogWarn("Config status was set to Inactive while program is running. Reverting to Active.");
-                    ConfigManager.Status = "Active";
+                    ConfigManager.ProgramStatus = Status.Active;
                 }
             }
             else
@@ -86,18 +87,18 @@ namespace ProgramAgent.Utilities
                     if (processes.Any())
                     {
                         _managedProcess = processes.First();
-                        if (ConfigManager.Status != "Active")
+                        if (ConfigManager.ProgramStatus != Status.Active)
                         {
                             Logger.LogInfo($"Detected running program. PID: {_managedProcess.Id}");
-                            ConfigManager.Status = "Active";
+                            ConfigManager.ProgramStatus = Status.Active;
                         }
                     }
                     else
                     {
-                        if (ConfigManager.Status != "Inactive")
+                        if (ConfigManager.ProgramStatus != Status.Inactive)
                         {
                             Logger.LogInfo("Program is not running.");
-                            ConfigManager.Status = "Inactive";
+                            ConfigManager.ProgramStatus = Status.Inactive;
                         }
                     }
                 }

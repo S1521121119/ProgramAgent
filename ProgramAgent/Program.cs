@@ -26,6 +26,7 @@ namespace ProgramAgent
             Logger.LogInfo("=====================================");
 
             ConfigManager.Load();
+
             Logger.LogInfo("========Loaded configuration.========");
             Logger.LogInfo($" Local Folder:`{ConfigManager.LocalFolder}`");
             Logger.LogInfo($"Remote Folder:`{ConfigManager.RemoteFolder}`");
@@ -42,16 +43,26 @@ namespace ProgramAgent
             // Monitoring Loop
             while (true)
             {
-                string oldStatus = ConfigManager.Status;
+                Status oldStatus = ConfigManager.ProgramStatus;
                 LifecycleManager.Monitor();
-                string newStatus = ConfigManager.Status;
+                Status newStatus = ConfigManager.ProgramStatus;
 
-                bool justExited = (oldStatus == "Active" && newStatus == "Inactive");
-                bool justLaunch = (oldStatus == "Inactive" && newStatus == "Active");
+                bool justExited = (oldStatus == Status.Active && newStatus == Status.Inactive);
+                bool justLaunch = (oldStatus == Status.Inactive && newStatus == Status.Active);
                 bool timeForPeriodicCheck = updateTimer.Elapsed >= updateInterval;
 
+                if (newStatus == Status.NotExist && timeForPeriodicCheck)
+                {
+                    string triggerReason = "Periodic check (5 minutes)";
+                    Logger.LogInfo($"{triggerReason}. Triggering update check...");
+
+                    UpdateManager.ExecuteUpdate();
+                    // 檢查完畢後，歸零重新計時
+                    updateTimer.Restart();
+                }
+
                 // 當程式處於 Inactive 時，若滿足「剛關閉」或「時間到」任一條件，便觸發更新
-                if (newStatus == "Inactive" && (justExited || timeForPeriodicCheck))
+                if (newStatus == Status.Inactive && (justExited || timeForPeriodicCheck))
                 {
                     string triggerReason = justExited ? "Program exited" : "Periodic check (5 minutes)";
                     Logger.LogInfo($"{triggerReason}. Triggering update check...");
@@ -62,7 +73,7 @@ namespace ProgramAgent
                 }
 
                 // 當程式處於 Active 時，若滿足「剛關閉」或「時間到」任一條件，便觸發更新
-                if (newStatus == "Active" && (justLaunch || timeForPeriodicCheck))
+                if (newStatus == Status.Active && (justLaunch || timeForPeriodicCheck))
                 {
                     string triggerReason = justLaunch ? "Program started" : "Periodic check (5 minutes)";
                     Logger.LogInfo($"{triggerReason}. Triggering update check...");
