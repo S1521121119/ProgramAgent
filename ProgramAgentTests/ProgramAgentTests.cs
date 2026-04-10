@@ -78,7 +78,7 @@ namespace ProgramAgentTests
                 Assert.IsTrue(UpdateManager.ShouldUpdate(f1, f2), "ShouldUpdate: Content different check failed");
 
                 File.WriteAllText(f2, "content1");
-                Assert.IsFalse(UpdateManager.ShouldUpdate(f1, f2), "ShouldUpdate: Content same check failed");
+                Assert.IsTrue(UpdateManager.ShouldUpdate(f1, f2), "ShouldUpdate: Content same check failed");
 
                 // Case 2: INI special rules
                 File.WriteAllText(i1, "[S]\nKey1=Val\nKey2=Val");

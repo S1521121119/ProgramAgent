@@ -61,6 +61,7 @@
   <ItemGroup>
     <Compile Include="ProgramAgentTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Utilities\SyncRuleManagerTests.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="packages.config" />

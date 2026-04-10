@@ -33,6 +33,9 @@
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
   <ItemGroup>
+    <Reference Include="DotNet.Glob, Version=1.0.0.0, Culture=neutral, PublicKeyToken=b68cc888b4f632d1, processorArchitecture=MSIL">
+      <HintPath>..\packages\DotNet.Glob.3.1.3\lib\net46\DotNet.Glob.dll</HintPath>
+    </Reference>
     <Reference Include="INIFileParser, Version=2.5.2.0, Culture=neutral, PublicKeyToken=79af7b307b65cf3c, processorArchitecture=MSIL">
       <HintPath>..\packages\ini-parser.2.5.2\lib\net20\INIFileParser.dll</HintPath>
     </Reference>
@@ -53,6 +56,7 @@
     <Compile Include="Utilities\Logger.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="Utilities\LifecycleManager.cs" />
+    <Compile Include="Utilities\SyncRuleManager.cs" />
     <Compile Include="Utilities\SystemUtils.cs" />
     <Compile Include="Utilities\UpdateManager.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />

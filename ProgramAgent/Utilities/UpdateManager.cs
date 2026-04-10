@@ -21,7 +21,7 @@ namespace ProgramAgent.Utilities
 
             try
             {
-                // ®œ•Œ Any() ∞t¶X yield return°A•u≠nß‰®Ï§@≠”ª›≠nßÛ∑s™∫¿…Æ◊¥N∑|¥£¶≠µ≤ßÙ±Ω¥y°A¥£§…ÆƒØ‡
+                // ‰ΩøÁî® Any() ÈÖçÂêà yield returnÔºåÂè™Ë¶ÅÊâæÂà∞‰∏ÄÂÄãÈúÄË¶ÅÊõ¥Êñ∞ÁöÑÊ™îÊ°àÂ∞±ÊúÉÊèêÊó©ÁµêÊùüÊéÉÊèèÔºåÊèêÂçáÊïàËÉΩ
                 return GetPendingUpdates(remoteFolder, localFolder).Any();
             }
             catch (Exception ex)
@@ -43,7 +43,7 @@ namespace ProgramAgent.Utilities
             Logger.LogInfo("Starting update check...");
 
             string zipPath = "";
-            string updateDetialReportPath = "";
+            string updateDetailReportPath = "";
             string tempUpdateDir = "TempUpdate";
 
             try
@@ -133,11 +133,11 @@ namespace ProgramAgent.Utilities
                     item.Hash = FileUtils.GetSha256(item.LocalPath);
                 }
 
-                updateDetialReportPath = GenerateUpdateReport(itemsToUpdate, "Success", "");
+                updateDetailReportPath = GenerateUpdateReport(itemsToUpdate, "Success", "");
 
                 int iniCount = itemsToUpdate.Count(i => i.RelativePath.EndsWith(".ini", StringComparison.OrdinalIgnoreCase));
                 int overwriteCount = itemsToUpdate.Count - iniCount;
-                GenerateSummaryReport("Success", "", overwriteCount, iniCount, updateDetialReportPath, zipPath);
+                GenerateSummaryReport("Success", "", overwriteCount, iniCount, updateDetailReportPath, zipPath);
 
                 Logger.LogInfo("Update completed successfully.");
 
@@ -147,7 +147,7 @@ namespace ProgramAgent.Utilities
             catch (Exception ex)
             {
                 Logger.LogError($"Update failed: {ex.Message}");
-                GenerateSummaryReport("Fail", ex.Message, 0, 0, updateDetialReportPath, zipPath);
+                GenerateSummaryReport("Fail", ex.Message, 0, 0, updateDetailReportPath, zipPath);
 
                 if (!string.IsNullOrEmpty(zipPath) && File.Exists(zipPath))
                 {
@@ -201,12 +201,14 @@ namespace ProgramAgent.Utilities
         private static IEnumerable<UpdateItem> GetPendingUpdates(string remoteFolder, string localFolder)
         {
             var remoteFiles = GetFileList(remoteFolder);
-            // ™`∑N°G§£ßÏ®˙ localFiles ∞j∞È°A¶]¨∞•i•H™Ω±µ•Œ Path.Combine ¿À¨d•ªæ˜¿…Æ◊¨Oß_¶s¶b
+            var syncRuleManager = new SyncRuleManager();
 
-            foreach (var remoteFile in remoteFiles)
+            // ÈÅéÊøæÈÅ†Á´ØÊ™îÊ°à
+            var filteredRemoteRelativePaths = syncRuleManager.FilterFiles(remoteFiles.Keys).ToList();
+
+            foreach (var relativePath in filteredRemoteRelativePaths)
             {
-                string relativePath = remoteFile.Key;
-                string remoteFullPath = remoteFile.Value;
+                string remoteFullPath = remoteFiles[relativePath];
                 string localFullPath = Path.Combine(localFolder, relativePath);
 
                 if (!File.Exists(localFullPath))
