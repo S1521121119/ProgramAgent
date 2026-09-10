@@ -4,7 +4,7 @@
 - [O] 將專案輸出類型確認為 ConsoleApp (.Net Framework 4.8)。
 - [O] 引用 `ini-parser v2.5.2` (已存在於 packages)。
 - [O] 引用 `System.IO.Compression` 用於 ZIP 備份。
-- [O] 實作 Administrator 權限檢查：啟動時若無權限則報錯並結束。
+- [O] 實作 Administrator 權限檢查：`Config.ini` 的 `RequireAdmin = true` 時，啟動若無權限則報錯並結束 (預設 `false`)。
 - [O] 實作 Logging 系統：
     - [O] `LogTrace`, `LogDebug`, `LogInfo`, `LogWarn`, `LogError`, `LogFatal`
     - [O] 格式：`[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] [T/D/I/W/E/F] {msg}`
@@ -16,7 +16,7 @@
 
 ## 2. 設定檔與控管清單處理
 - [O] 使用 `ini-parser` 讀取/寫入 `Config.ini`。
-- [O] 定義 `[System]`：`LocalFolder`, `RemoteFolder`。
+- [O] 定義 `[System]`：`RequireAdmin`, `LocalFolder`, `RemoteFolder`。
 - [O] 定義 `[Program]`：`ProgramPath`, `Status` (Inactive, Active, Idle)。
 - [O] **控管清單自動生成 (Auto-Provisioning)**：
     - [O] 程式啟動時，檢查執行檔根目錄是否存在 `IncludeList.txt` 與 `ExcludeList.txt`。

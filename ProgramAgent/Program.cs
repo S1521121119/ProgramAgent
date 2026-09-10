@@ -9,28 +9,28 @@ namespace ProgramAgent
     {
         static void Main(string[] args)
         {
-#if DEBUG
-#else
-            if (!SystemUtils.IsAdministrator())
+            Logger.Initialize();
+
+            ConfigManager.Load();
+
+            if (ConfigManager.RequireAdmin && !SystemUtils.IsAdministrator())
             {
                 Logger.LogError("Program must be run as administrator.");
                 Console.WriteLine("Press any key to exit...");
                 Console.ReadKey();
                 return;
             }
-#endif
-            Logger.Initialize();
 
             Logger.LogInfo("=====================================");
             Logger.LogInfo("ProgramAgent Started.");
             Logger.LogInfo("=====================================");
-
-            ConfigManager.Load();
+            Logger.LogInfo("");
 
             Logger.LogInfo("========Loaded configuration.========");
             Logger.LogInfo($" Local Folder:`{ConfigManager.LocalFolder}`");
             Logger.LogInfo($"Remote Folder:`{ConfigManager.RemoteFolder}`");
             Logger.LogInfo("=====================================");
+            Logger.LogInfo("");
 
             LifecycleManager.Start();
 

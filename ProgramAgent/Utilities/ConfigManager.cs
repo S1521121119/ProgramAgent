@@ -15,22 +15,23 @@ namespace ProgramAgent.Utilities
 
     internal static class ConfigManager
     {
-        private static readonly FileIniDataParser _parser = new FileIniDataParser();
-        private static IniData _config;
-        private static readonly string _configPath = "Config.ini";
+        private static readonly FileIniDataParser ConfigDataParser = new FileIniDataParser();
+        private static IniData Config;
+        private static readonly string ConfigFilePath = "Config.ini";
 
-        public static string LocalFolder => _config["System"]["LocalFolder"];
-        public static string RemoteFolder => _config["System"]["RemoteFolder"];
-        public static string ProgramPath => _config["Program"]["ProgramPath"].Trim();
+        public static bool RequireAdmin => bool.TryParse(Config["System"]["RequireAdmin"]?.Trim(), out bool requireAdmin) && requireAdmin;
+        public static string LocalFolder => Config["System"]["LocalFolder"];
+        public static string RemoteFolder => Config["System"]["RemoteFolder"];
+        public static string ProgramPath => Config["Program"]["ProgramPath"].Trim();
 
         public static Status ProgramStatus
         {
             get
             {
-                string statusStr = _config["Program"]["Status"];
+                string statusStr = Config["Program"]["Status"];
 
-                // ¹Á¸Õ±N¦r¦ê¸ÑªR¬° enum
-                // °Ñ¼Æ true ¥Nªí©¿²¤¤j¤p¼g (¨Ò¦p Status.Inactive ¤]·|³Q·í§@ Status.Inactive)
+                // å˜—è©¦å°‡å­—ä¸²è§£æç‚º enum
+                // åƒæ•¸ true ä»£è¡¨å¿½ç•¥å¤§å°å¯« (ä¾‹å¦‚ Status.Inactive ä¹Ÿæœƒè¢«ç•¶ä½œ Status.Inactive)
                 if (Enum.TryParse<Status>(statusStr, true, out Status parsedStatus))
                 {
                     return parsedStatus;
@@ -41,41 +42,48 @@ namespace ProgramAgent.Utilities
             }
             set
             {
-                // ¼g¤JÀÉ®×®É¡A±N enum Âà´«¬°¦r¦ê
-                _config["Program"]["Status"] = value.ToString();
+                // å¯«å…¥æª”æ¡ˆæ™‚ï¼Œå°‡ enum è½‰æ›ç‚ºå­—ä¸²
+                Config["Program"]["Status"] = value.ToString();
                 Save();
             }
         }
 
         public static void Load()
         {
-            if (!File.Exists(_configPath))
+            if (!File.Exists(ConfigFilePath))
             {
                 // Logger.LogWarn("Config.ini not found. Creating default.");
-                _config = new IniData();
-                _config["System"]["LocalFolder"] = "";
-                _config["System"]["RemoteFolder"] = "";
-                _config["Program"]["ProgramPath"] = "";
+                Config = new IniData();
+                Config["System"]["RequireAdmin"] = "false";
+                Config["System"]["LocalFolder"] = "";
+                Config["System"]["RemoteFolder"] = "";
+                Config["Program"]["ProgramPath"] = "";
 
-                // ¹w³]­È¤]§ï¥Î enum ¨ÓÂà¦r¦ê¡AÁ×§K¤â¥´¦r¦ê«÷¿ù
-                _config["Program"]["Status"] = Status.Inactive.ToString();
+                // é è¨­å€¼ä¹Ÿæ”¹ç”¨ enum ä¾†è½‰å­—ä¸²ï¼Œé¿å…æ‰‹æ‰“å­—ä¸²æ‹¼éŒ¯
+                Config["Program"]["Status"] = Status.Inactive.ToString();
 
-                _parser.WriteFile(_configPath, _config);
+                ConfigDataParser.WriteFile(ConfigFilePath, Config);
             }
             else
             {
-                _config = _parser.ReadFile(_configPath);
+                Config = ConfigDataParser.ReadFile(ConfigFilePath);
+
+                if (!Config["System"].ContainsKey("RequireAdmin"))
+                {
+                    Config["System"]["RequireAdmin"] = "false";
+                    Save();
+                }
             }
         }
 
         public static void Reload()
         {
-            _config = _parser.ReadFile(_configPath);
+            Config = ConfigDataParser.ReadFile(ConfigFilePath);
         }
 
         private static void Save()
         {
-            _parser.WriteFile(_configPath, _config);
+            ConfigDataParser.WriteFile(ConfigFilePath, Config);
         }
     }
 }
