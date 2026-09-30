@@ -12,29 +12,9 @@ namespace ProgramAgent.Utilities
     {
         private static readonly FileIniDataParser _parser = new FileIniDataParser();
 
-        public static bool CheckForUpdates()
-        {
-            if (!ValidateFolders(out string remoteFolder, out string localFolder, logErrors: false))
-            {
-                return false;
-            }
-
-            try
-            {
-                // 使用 Any() 配合 yield return，只要找到一個需要更新的檔案就會提早結束掃描，提升效能
-                return GetPendingUpdates(remoteFolder, localFolder).Any();
-            }
-            catch (Exception ex)
-            {
-                Logger.LogError($"Check update failed: {ex.Message}");
-            }
-
-            return false;
-        }
-
         public static bool ExecuteUpdate()
         {
-            if (!ValidateFolders(out string remoteFolder, out string localFolder, logErrors: true))
+            if (!ValidateFolders(out string remoteFolder, out string localFolder))
             {
                 Logger.LogInfo("Skipping update due to invalid folder configuration.");
                 return false;
@@ -58,26 +38,28 @@ namespace ProgramAgent.Utilities
 
                 Logger.LogInfo($"Found {itemsToUpdate.Count} items to update.");
 
-                // 1. File Lock Check
+                // 1. File Lock Check：檔案被佔用代表程式仍在使用中，屬於正常等待狀態，不記錄為失敗，待下次檢查再試
                 foreach (var item in itemsToUpdate.Where(i => i.Action == "Replace"))
                 {
                     if (FileUtils.IsFileLocked(item.LocalPath))
                     {
-                        string lockMsg = $"File is locked: {item.LocalPath}. Aborting update.";
-                        Logger.LogError(lockMsg);
-                        GenerateUpdateReport(itemsToUpdate, "Fail", lockMsg);
-                        GenerateSummaryReport("Fail", lockMsg, 0, 0, "", "");
+                        Logger.LogWarn($"File is in use: {item.LocalPath}. Update postponed to next check.");
                         return false;
                     }
                 }
 
                 // 2. Backup and Temp Store
+                if (Directory.Exists(tempUpdateDir)) Directory.Delete(tempUpdateDir, true);
+                Directory.CreateDirectory(tempUpdateDir);
 
-                if (itemsToUpdate.Where(i => i.Action == "Replace").Any())
+                // Incremental：只備份即將被覆蓋的檔案；Full：只要有任何差異，就備份本機所有受管理的檔案 (完整快照)
+                BackupMode backupMode = ConfigManager.BackupMode;
+                List<KeyValuePair<string, string>> backupFiles = backupMode == BackupMode.Full
+                    ? GetManagedLocalFiles(localFolder)
+                    : itemsToUpdate.Where(i => i.Action == "Replace").Select(i => new KeyValuePair<string, string>(i.RelativePath, i.LocalPath)).ToList();
+
+                if (backupFiles.Count > 0)
                 {
-                    if (Directory.Exists(tempUpdateDir)) Directory.Delete(tempUpdateDir, true);
-                    Directory.CreateDirectory(tempUpdateDir);
-
                     string dailyDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "AgentLog", DateTime.Now.ToString("yyyy"), DateTime.Now.ToString("MM"), DateTime.Now.ToString("dd"));
                     Directory.CreateDirectory(dailyDir);
 
@@ -86,14 +68,18 @@ namespace ProgramAgent.Utilities
 
                     using (ZipArchive archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
                     {
-                        foreach (var item in itemsToUpdate.Where(i => i.Action == "Replace"))
+                        foreach (var file in backupFiles)
                         {
-                            archive.CreateEntryFromFile(item.LocalPath, item.RelativePath);
-                            item.BackupArchive = zipPath;
+                            archive.CreateEntryFromFile(file.Value, file.Key);
                         }
                     }
 
-                    Logger.LogInfo($"Backup created: {zipPath}");
+                    foreach (var item in itemsToUpdate.Where(i => i.Action == "Replace"))
+                    {
+                        item.BackupArchive = zipPath;
+                    }
+
+                    Logger.LogInfo($"Backup created ({backupMode}, {backupFiles.Count} files): {zipPath}");
                 }
 
                 // 3. Download/Merge to TempUpdate
@@ -126,7 +112,7 @@ namespace ProgramAgent.Utilities
                     else
                     {
                         File.Copy(tempPath, item.LocalPath, true);
-                        // Sync LastWriteTime to avoid repeated updates due to Forced Update condition
+                        // 保持本機檔案日期與遠端一致（僅供識別，不影響比對結果）
                         File.SetLastWriteTime(item.LocalPath, File.GetLastWriteTime(item.RemotePath));
                     }
                     item.FileSize = new FileInfo(item.LocalPath).Length;
@@ -178,20 +164,20 @@ namespace ProgramAgent.Utilities
             }
         }
 
-        private static bool ValidateFolders(out string remoteFolder, out string localFolder, bool logErrors)
+        private static bool ValidateFolders(out string remoteFolder, out string localFolder)
         {
             remoteFolder = ConfigManager.RemoteFolder;
             localFolder = ConfigManager.LocalFolder;
 
             if (string.IsNullOrEmpty(remoteFolder) || string.IsNullOrEmpty(localFolder))
             {
-                if (logErrors) Logger.LogInfo("RemoteFolder or LocalFolder not defined.");
+                Logger.LogInfo("RemoteFolder or LocalFolder not defined.");
                 return false;
             }
 
             if (!Directory.Exists(remoteFolder))
             {
-                if (logErrors) Logger.LogError($"RemoteFolder not found: {remoteFolder}");
+                Logger.LogError($"RemoteFolder not found: {remoteFolder}");
                 return false;
             }
 
@@ -222,6 +208,20 @@ namespace ProgramAgent.Utilities
             }
         }
 
+        /// <summary>
+        /// 取得本機資料夾中符合 IncludeList / ExcludeList 規則的檔案 (相對路徑, 完整路徑)。
+        /// </summary>
+        private static List<KeyValuePair<string, string>> GetManagedLocalFiles(string localFolder)
+        {
+            if (!Directory.Exists(localFolder))
+                return new List<KeyValuePair<string, string>>();
+
+            var localFiles = GetFileList(localFolder);
+            return new SyncRuleManager().FilterFiles(localFiles.Keys)
+                .Select(relativePath => new KeyValuePair<string, string>(relativePath, localFiles[relativePath]))
+                .ToList();
+        }
+
         public static Dictionary<string, string> GetFileList(string folder)
         {
             var files = Directory.GetFiles(folder, "*", SearchOption.AllDirectories);
@@ -246,15 +246,8 @@ namespace ProgramAgent.Utilities
                 return false;
             }
 
-            FileInfo remoteInfo = new FileInfo(remotePath);
-            FileInfo localInfo = new FileInfo(localPath);
-
-            if (remoteInfo.LastWriteTime != localInfo.LastWriteTime)
-            {
-                return true;
-            }
-
-            if (remoteInfo.Length != localInfo.Length)
+            // 只以內容判斷：大小不同即更新，大小相同再比 Hash；修改日期不列入判斷
+            if (new FileInfo(remotePath).Length != new FileInfo(localPath).Length)
             {
                 return true;
             }

@@ -1,6 +1,5 @@
 using ProgramAgent.Utilities;
 using System;
-using System.Diagnostics;
 using System.Threading;
 
 namespace ProgramAgent
@@ -8,6 +7,22 @@ namespace ProgramAgent
     public class Program
     {
         static void Main(string[] args)
+        {
+            // 必須在 Logger.Initialize 之前檢查，避免重複啟動的實例刪掉執行中實例的 SystemLog.txt
+            using (Mutex singleInstance = SystemUtils.TryAcquireSingleInstanceMutex())
+            {
+                if (singleInstance != null)
+                {
+                    Run();
+                }
+                else
+                {
+                    Logger.LogError("Another ProgramAgent instance is already running from this folder. ProgramAgent will exit.");
+                }
+            }
+        }
+
+        private static void Run()
         {
             Logger.Initialize();
 
@@ -21,74 +36,34 @@ namespace ProgramAgent
                 return;
             }
 
+            // LocalFolder 或 RemoteFolder 未設定時，Agent 無任何可執行的工作，直接結束
+            if (string.IsNullOrWhiteSpace(ConfigManager.LocalFolder) || string.IsNullOrWhiteSpace(ConfigManager.RemoteFolder))
+            {
+                Logger.LogError("LocalFolder or RemoteFolder is not defined in Config.ini. ProgramAgent will exit.");
+                return;
+            }
+
             Logger.LogInfo("=====================================");
             Logger.LogInfo("ProgramAgent Started.");
             Logger.LogInfo("=====================================");
             Logger.LogInfo("");
 
             Logger.LogInfo("========Loaded configuration.========");
-            Logger.LogInfo($" Local Folder:`{ConfigManager.LocalFolder}`");
-            Logger.LogInfo($"Remote Folder:`{ConfigManager.RemoteFolder}`");
+            Logger.LogInfo($"  Local Folder:`{ConfigManager.LocalFolder}`");
+            Logger.LogInfo($" Remote Folder:`{ConfigManager.RemoteFolder}`");
+            Logger.LogInfo($"Check Interval:`{ConfigManager.UpdateCheckIntervalMinutes}` minutes");
+            Logger.LogInfo($"   Backup Mode:`{ConfigManager.BackupMode}`");
             Logger.LogInfo("=====================================");
             Logger.LogInfo("");
 
-            LifecycleManager.Start();
+            TimeSpan updateInterval = TimeSpan.FromMinutes(ConfigManager.UpdateCheckIntervalMinutes);
 
-            Logger.LogInfo("=====================================");
-
-            Stopwatch updateTimer = Stopwatch.StartNew();
-            TimeSpan updateInterval = TimeSpan.FromMinutes(5);
-            TimeSpan checkInterval = TimeSpan.FromSeconds(5);
-
-            // Monitoring Loop
+            // 啟動時立即檢查一次，之後依間隔定期檢查；檔案是否可覆蓋交由 UpdateManager 的佔用檢查判斷
             while (true)
             {
-                Status oldStatus = ConfigManager.ProgramStatus;
-                LifecycleManager.Monitor();
-                Status newStatus = ConfigManager.ProgramStatus;
-
-                bool justExited = (oldStatus == Status.Active && newStatus == Status.Inactive);
-                bool justLaunch = (oldStatus == Status.Inactive && newStatus == Status.Active);
-                bool timeForPeriodicCheck = updateTimer.Elapsed >= updateInterval;
-
-                if (newStatus == Status.NotExist && timeForPeriodicCheck)
-                {
-                    string triggerReason = "Periodic check (5 minutes)";
-                    Logger.LogInfo($"{triggerReason}. Triggering update check...");
-
-                    UpdateManager.ExecuteUpdate();
-                    // 檢查完畢後，歸零重新計時
-                    updateTimer.Restart();
-                }
-
-                // 當程式處於 Inactive 時，若滿足「剛關閉」或「時間到」任一條件，便觸發更新
-                if (newStatus == Status.Inactive && (justExited || timeForPeriodicCheck))
-                {
-                    string triggerReason = justExited ? "Program exited" : "Periodic check (5 minutes)";
-                    Logger.LogInfo($"{triggerReason}. Triggering update check...");
-
-                    UpdateManager.ExecuteUpdate();
-                    // 檢查完畢後，歸零重新計時
-                    updateTimer.Restart();
-                }
-
-                // 當程式處於 Active 時，若滿足「剛關閉」或「時間到」任一條件，便觸發更新
-                if (newStatus == Status.Active && (justLaunch || timeForPeriodicCheck))
-                {
-                    string triggerReason = justLaunch ? "Program started" : "Periodic check (5 minutes)";
-                    Logger.LogInfo($"{triggerReason}. Triggering update check...");
-                    if (UpdateManager.CheckForUpdates())
-                    {
-                        Logger.LogWarn("Updates available! Please restart the program to apply updates.");
-                    }
-                    else
-                    {
-                        Logger.LogInfo("No updates needed.");
-                    }
-                    updateTimer.Restart();
-                }
-
-                Thread.Sleep(checkInterval);
+                ConfigManager.Reload();
+                UpdateManager.ExecuteUpdate();
+                Thread.Sleep(updateInterval);
             }
         }
     }

@@ -57,7 +57,6 @@
     <Compile Include="Utilities\FileUtils.cs" />
     <Compile Include="Utilities\Logger.cs" />
     <Compile Include="Program.cs" />
-    <Compile Include="Utilities\LifecycleManager.cs" />
     <Compile Include="Utilities\SyncRuleManager.cs" />
     <Compile Include="Utilities\SystemUtils.cs" />
     <Compile Include="Utilities\UpdateManager.cs" />
