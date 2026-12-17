@@ -22,15 +22,33 @@ namespace ProgramAgent.Utilities
             Evaluation = { CaseInsensitive = true }
         };
 
+        /// <summary>
+        /// 規則檔自動產生時附帶的語法說明（對應 DotNet.Glob 的比對行為）
+        /// </summary>
+        private const string RuleSyntaxHelp =
+            "# 語法說明（不分大小寫，路徑分隔可用 / 或 \\）：\r\n" +
+            "#   *         比對任意字元，但不跨目錄：*.txt 不會比對到 sub/a.txt\r\n" +
+            "#   **        比對任意層目錄（含零層）：**/*.txt 可比對 a.txt 與 sub/a.txt\r\n" +
+            "#   ?         比對單一字元\r\n" +
+            "#   [abc]     比對括號內任一字元；[a-z] 比對範圍；[!abc] 排除括號內字元\r\n" +
+            "# 注意事項：\r\n" +
+            "#   - 整個目錄請寫 logs/**，結尾只寫斜線 (logs/) 不會比對到其下檔案\r\n" +
+            "#   - bin/** 只比對 bin 底下的檔案，不包含 bin 目錄本身\r\n" +
+            "#   - 不支援 {a,b}：*.{log,tmp} 不會比對到任何檔案，請拆成兩行\r\n" +
+            "#   - 特殊字元請用中括號跳脫，例如 [*]、[?]、[[]\r\n" +
+            "#   - 以 # 開頭的行為註解，空行會被忽略\r\n";
+
         public SyncRuleManager()
         {
             // Auto-Provisioning
             _includeRules = LoadOrGenerate("IncludeList.txt",
                 "# IncludeList.txt\r\n" +
+                RuleSyntaxHelp +
                 ".\\**\r\n");
 
             _excludeRules = LoadOrGenerate("ExcludeList.txt",
                 "# ExcludeList.txt\r\n" +
+                RuleSyntaxHelp +
                 ".\\**\\*.log\r\n");
 
             // 在建構子就決定好是否為全量模式
