@@ -1,4 +1,4 @@
-using ProgramAgent.Utilities;
+﻿using ProgramAgent.Utilities;
 using System;
 using System.Threading;
 
@@ -28,42 +28,23 @@ namespace ProgramAgent
 
             ConfigManager.Load();
 
-            if (ConfigManager.RequireAdmin && !SystemUtils.IsAdministrator())
-            {
-                Logger.LogError("Program must be run as administrator.");
-                Console.WriteLine("Press any key to exit...");
-                Console.ReadKey();
-                return;
-            }
-
-            // LocalFolder 或 RemoteFolder 未設定時，Agent 無任何可執行的工作，直接結束
-            if (string.IsNullOrWhiteSpace(ConfigManager.LocalFolder) || string.IsNullOrWhiteSpace(ConfigManager.RemoteFolder))
-            {
-                Logger.LogError("LocalFolder or RemoteFolder is not defined in Config.ini. ProgramAgent will exit.");
-                return;
-            }
-
             Logger.LogInfo("=====================================");
             Logger.LogInfo("ProgramAgent Started.");
             Logger.LogInfo("=====================================");
             Logger.LogInfo("");
 
             Logger.LogInfo("========Loaded configuration.========");
-            Logger.LogInfo($"  Local Folder:`{ConfigManager.LocalFolder}`");
-            Logger.LogInfo($" Remote Folder:`{ConfigManager.RemoteFolder}`");
+            Logger.LogInfo($"       Updater:`{UpdaterRunner.UpdaterPath}`");
             Logger.LogInfo($"Check Interval:`{ConfigManager.UpdateCheckIntervalMinutes}` minutes");
-            Logger.LogInfo($"   Backup Mode:`{ConfigManager.BackupMode}`");
             Logger.LogInfo("=====================================");
             Logger.LogInfo("");
 
-            TimeSpan updateInterval = TimeSpan.FromMinutes(ConfigManager.UpdateCheckIntervalMinutes);
-
-            // 啟動時立即檢查一次，之後依間隔定期檢查；檔案是否可覆蓋交由 UpdateManager 的佔用檢查判斷
+            // 啟動時立即更新一次，之後依間隔定期執行；比對、備份、佔用與權限檢查都交給 ProgramUpdater
             while (true)
             {
                 ConfigManager.Reload();
-                UpdateManager.ExecuteUpdate();
-                Thread.Sleep(updateInterval);
+                UpdaterRunner.Run();
+                Thread.Sleep(TimeSpan.FromMinutes(ConfigManager.UpdateCheckIntervalMinutes));
             }
         }
     }

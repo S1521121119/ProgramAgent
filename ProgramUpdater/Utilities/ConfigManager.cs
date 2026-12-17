@@ -70,10 +70,11 @@ namespace ProgramUpdater.Utilities
         };
 
         /// <summary>
-        /// 已不使用的設定，載入時自動移除。
+        /// 已不使用的設定，載入時自動移除。[Timer] 屬於同資料夾的 ProgramAgent，不可移除。
         /// </summary>
         private static readonly string[] ObsoleteSystemKeys = { "RequireAdmin", "BackupMode", "LocalFolder", "RemoteFolder" };
-        private static readonly string[] ObsoleteSections = { "Timer", "Program" };
+
+        private static readonly string[] ObsoleteSections = { "Program" };
 
         public static void Load()
         {

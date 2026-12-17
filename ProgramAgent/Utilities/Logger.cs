@@ -1,11 +1,11 @@
-using System;
+﻿using System;
 using System.IO;
 
 namespace ProgramAgent.Utilities
 {
     internal static class Logger
     {
-        private static readonly string _systemLogPath = "./SystemLog.txt";
+        private static readonly string _systemLogPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SystemLog.txt");
 
         public static void Initialize()
         {

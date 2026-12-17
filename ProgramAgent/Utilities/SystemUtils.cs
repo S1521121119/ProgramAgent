@@ -1,6 +1,5 @@
-using System;
+﻿using System;
 using System.Security.Cryptography;
-using System.Security.Principal;
 using System.Text;
 using System.Threading;
 
@@ -37,13 +36,6 @@ namespace ProgramAgent.Utilities
                 // Mutex 已由其他權限 (如系統管理員) 的實例建立，視為已在執行
                 return null;
             }
-        }
-
-        public static bool IsAdministrator()
-        {
-            WindowsIdentity identity = WindowsIdentity.GetCurrent();
-            WindowsPrincipal principal = new WindowsPrincipal(identity);
-            return principal.IsInRole(WindowsBuiltInRole.Administrator);
         }
     }
 }

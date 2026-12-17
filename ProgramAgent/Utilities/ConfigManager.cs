@@ -1,180 +1,83 @@
-using IniParser;
+﻿using IniParser;
 using IniParser.Model;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 
 namespace ProgramAgent.Utilities
 {
     /// <summary>
-    /// 更新前的備份範圍。
+    /// 讀寫執行檔旁的 Config.ini。此檔與 ProgramUpdater 共用：[System] 歸 ProgramUpdater，
+    /// ProgramAgent 只處理 [Timer]，不修改其他 Section。
     /// </summary>
-    public enum BackupMode
-    {
-        /// <summary>只備份即將被覆蓋的檔案。</summary>
-        Incremental,
-
-        /// <summary>只要有任何檔案需要更新，就備份本機所有受管理的檔案。</summary>
-        Full,
-    }
-
     internal static class ConfigManager
     {
-        private static readonly FileIniDataParser ConfigDataParser = new FileIniDataParser();
-        private static IniData Config;
-        private static readonly string ConfigFilePath = "Config.ini";
-
-        public static bool RequireAdmin => bool.TryParse(Config["System"]["RequireAdmin"]?.Trim(), out bool requireAdmin) && requireAdmin;
-        public static string LocalFolder => Config["System"]["LocalFolder"];
-        public static string RemoteFolder => Config["System"]["RemoteFolder"];
-
-        /// <summary>
-        /// 更新前的備份範圍；未設定或無法辨識時使用 Incremental。
-        /// </summary>
-        public static BackupMode BackupMode => Enum.TryParse(Config["System"]["BackupMode"]?.Trim(), true, out BackupMode mode) && Enum.IsDefined(typeof(BackupMode), mode) ? mode : BackupMode.Incremental;
-
+        private const string TimerSection = "Timer";
+        private const string IntervalKey = "UpdateCheckIntervalMinutes";
         private const int DefaultUpdateCheckIntervalMinutes = 5;
 
-        /// <summary>
-        /// 定期檢查遠端更新的間隔（分鐘）；未設定或非正整數時使用預設值。
-        /// </summary>
-        public static int UpdateCheckIntervalMinutes => GetPositiveInt("Timer", "UpdateCheckIntervalMinutes", DefaultUpdateCheckIntervalMinutes);
+        // ProgramUpdater 以 UTF-8 (BOM) 存檔；ini-parser 預設的 ASCII 會把中文註解變成問號
+        private static readonly Encoding ConfigEncoding = new UTF8Encoding(true);
+
+        private static readonly FileIniDataParser ConfigDataParser = new FileIniDataParser();
+        private static IniData Config;
+
+        public static string ConfigFilePath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Config.ini");
 
         /// <summary>
-        /// 各 Section 的註解（寫在 [Section] 上方），依 IniComment 規範為純文字。
+        /// 定期執行 ProgramUpdater 的間隔（分鐘）；未設定或非正整數時使用預設值。
         /// </summary>
-        private static readonly Dictionary<string, string[]> SectionComments = new Dictionary<string, string[]>
-        {
-            ["System"] = new[] { "系統設定" },
-            ["Timer"] = new[] { "更新檢查的時間設定" },
-        };
+        public static int UpdateCheckIntervalMinutes =>
+            int.TryParse(Config[TimerSection][IntervalKey]?.Trim(), out int value) && value > 0 ? value : DefaultUpdateCheckIntervalMinutes;
 
-        /// <summary>
-        /// 各 Key 的結構化註解（寫在 Key 上方），依 IniComment 規範以 Name 起頭。
-        /// </summary>
-        private static readonly (string Section, string Key, string[] Comments)[] KeyComments =
+        private static readonly string[] SectionComments = { "ProgramAgent 定期更新的時間設定" };
+
+        private static readonly string[] IntervalComments =
         {
-            ("System", "RequireAdmin", new[]
-            {
-                "Name: Require Admin",
-                "Description:",
-                "  是否需要以系統管理員身分執行",
-                "Type: Bool",
-            }),
-            ("System", "LocalFolder", new[]
-            {
-                "Name: Local Folder",
-                "Description:",
-                "  本機程式所在的資料夾，更新時會將檔案同步到這裡",
-                "Type: Text",
-            }),
-            ("System", "RemoteFolder", new[]
-            {
-                "Name: Remote Folder",
-                "Description:",
-                "  擺放更新檔的來源資料夾",
-                "Type: Text",
-            }),
-            ("System", "BackupMode", new[]
-            {
-                "Name: Backup Mode",
-                "Description:",
-                "  更新前的備份範圍，沒有任何檔案需要更新時一律不備份",
-                "  未設定或無法辨識時使用預設值 Incremental",
-                "Type: Enum",
-                "Option:{Incremental|Full}",
-                "  Incremental: 只備份即將被覆蓋的檔案",
-                "  Full: 只要有任何檔案需要更新，就備份本機所有受管理的檔案 (依 IncludeList / ExcludeList)",
-            }),
-            ("Timer", "UpdateCheckIntervalMinutes", new[]
-            {
-                "Name: Update Check Interval Minutes",
-                "Description:",
-                "  定期檢查遠端更新的間隔（分鐘）",
-                $"  未設定或非正整數時使用預設值 {DefaultUpdateCheckIntervalMinutes}",
-                "Type: Int",
-                "Min: 1",
-            }),
+            "Name: Update Check Interval Minutes",
+            "Description:",
+            "  定期執行 ProgramUpdater 更新的間隔（分鐘）",
+            $"  未設定或非正整數時使用預設值 {DefaultUpdateCheckIntervalMinutes}",
+            "Type: Int",
+            "Min: 1",
         };
 
         public static void Load()
         {
-            if (!File.Exists(ConfigFilePath))
-            {
-                // Logger.LogWarn("Config.ini not found. Creating default.");
-                Config = new IniData();
-                Config["System"]["RequireAdmin"] = "false";
-                Config["System"]["LocalFolder"] = "";
-                Config["System"]["RemoteFolder"] = "";
-                Config["System"]["BackupMode"] = BackupMode.Incremental.ToString();
-                Config["Timer"]["UpdateCheckIntervalMinutes"] = DefaultUpdateCheckIntervalMinutes.ToString();
+            Config = File.Exists(ConfigFilePath) ? Read() : new IniData();
 
-                ApplyComments();
-                Save();
+            bool changed = false;
+            if (!Config[TimerSection].ContainsKey(IntervalKey))
+            {
+                Config[TimerSection][IntervalKey] = DefaultUpdateCheckIntervalMinutes.ToString();
+                changed = true;
             }
-            else
+
+            changed |= SetComments(Config.Sections.GetSectionData(TimerSection).Comments, SectionComments);
+            changed |= SetComments(Config[TimerSection].GetKeyData(IntervalKey).Comments, IntervalComments);
+
+            if (changed)
+                ConfigDataParser.WriteFile(ConfigFilePath, Config, ConfigEncoding);
+        }
+
+        public static void Reload()
+        {
+            try
             {
-                Config = ConfigDataParser.ReadFile(ConfigFilePath);
-
-                bool changed = false;
-
-                if (!Config["System"].ContainsKey("RequireAdmin"))
-                {
-                    Config["System"]["RequireAdmin"] = "false";
-                    changed = true;
-                }
-
-                if (!Config["System"].ContainsKey("BackupMode"))
-                {
-                    Config["System"]["BackupMode"] = BackupMode.Incremental.ToString();
-                    changed = true;
-                }
-
-                if (!Config["Timer"].ContainsKey("UpdateCheckIntervalMinutes"))
-                {
-                    Config["Timer"]["UpdateCheckIntervalMinutes"] = DefaultUpdateCheckIntervalMinutes.ToString();
-                    changed = true;
-                }
-
-                // 已移除程式管理機制，舊設定檔的 [Program] 與 MonitorIntervalSeconds 一併清除
-                if (Config.Sections.RemoveSection("Program"))
-                    changed = true;
-
-                if (Config["Timer"].RemoveKey("MonitorIntervalSeconds"))
-                    changed = true;
-
-                if (ApplyComments())
-                    changed = true;
-
-                if (changed)
-                    Save();
+                Config = Read();
+            }
+            catch (Exception ex)
+            {
+                // 讀取失敗（例如 ProgramUpdater 正在寫入）時沿用上一次的設定
+                Logger.LogWarn($"Cannot reload {ConfigFilePath}: {ex.Message}");
             }
         }
 
-        /// <summary>
-        /// 依 IniComment 規範替 Section 與 Key 寫入註解，確保設定檔每次啟動後都帶有最新註解。
-        /// </summary>
-        /// <returns>註解是否有變更（需要存檔）。</returns>
-        private static bool ApplyComments()
+        private static IniData Read()
         {
-            bool changed = false;
-
-            foreach (var entry in SectionComments)
-            {
-                SectionData section = Config.Sections.GetSectionData(entry.Key);
-                if (section != null)
-                    changed |= SetComments(section.Comments, entry.Value);
-            }
-
-            foreach (var (section, key, comments) in KeyComments)
-            {
-                KeyData keyData = Config[section].GetKeyData(key);
-                if (keyData != null)
-                    changed |= SetComments(keyData.Comments, comments);
-            }
-
-            return changed;
+            return ConfigDataParser.ReadFile(ConfigFilePath, ConfigEncoding);
         }
 
         private static bool SetComments(List<string> target, string[] comments)
@@ -187,21 +90,6 @@ namespace ProgramAgent.Utilities
             target.Clear();
             target.AddRange(expected);
             return true;
-        }
-
-        private static int GetPositiveInt(string section, string key, int defaultValue)
-        {
-            return int.TryParse(Config[section][key]?.Trim(), out int value) && value > 0 ? value : defaultValue;
-        }
-
-        public static void Reload()
-        {
-            Config = ConfigDataParser.ReadFile(ConfigFilePath);
-        }
-
-        private static void Save()
-        {
-            ConfigDataParser.WriteFile(ConfigFilePath, Config);
         }
     }
 }

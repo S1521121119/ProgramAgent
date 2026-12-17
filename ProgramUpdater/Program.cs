@@ -94,14 +94,18 @@ namespace ProgramUpdater
             {
                 case "check":
                     return Execute(() => Commands.Check(), "check");
+
                 case "update":
                     return Execute(() => Commands.Update(force), "update");
+
                 case "history":
                     return Execute(() => Commands.History(), "history");
+
                 case "rollback":
                     if (positional.Count > 1)
                         return UsageError("rollback takes at most one history entry.");
                     return Execute(() => Commands.Rollback(positional.FirstOrDefault(), force, false), "rollback");
+
                 default:
                     return UsageError($"Unknown command: {args[0]}");
             }
@@ -155,18 +159,23 @@ namespace ProgramUpdater
                     case null:
                     case "0":
                         return Commands.ExitOk;
+
                     case "1":
                         Execute(() => Commands.Check(), "check");
                         break;
+
                     case "2":
                         Execute(() => Commands.Update(false), "update");
                         break;
+
                     case "3":
                         Execute(() => Commands.History(), "history");
                         break;
+
                     case "4":
                         Execute(() => Commands.Rollback(null, false, true), "rollback");
                         break;
+
                     default:
                         continue;
                 }
