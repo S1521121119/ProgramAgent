@@ -1,6 +1,4 @@
-using IniParser;
-
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -9,328 +7,252 @@ using System.Text;
 
 namespace ProgramUpdater.Utilities
 {
+    /// <summary>
+    /// 套用失敗。Restored 表示 Target 是否已自動還原成套用前的狀態。
+    /// </summary>
+    internal sealed class ApplyFailedException : Exception
+    {
+        public ApplyFailedException(string message, bool restored, string historyDirectory, Exception inner)
+            : base(message, inner)
+        {
+            Restored = restored;
+            HistoryDirectory = historyDirectory;
+        }
+
+        public bool Restored { get; }
+
+        /// <summary>還原失敗時保留的履歷資料夾，可用來手動或再次退版；還原成功時為 null。</summary>
+        public string HistoryDirectory { get; }
+    }
+
+    /// <summary>
+    /// 套用一組異動（更新或退版）：建立履歷 → 備份將被覆蓋或刪除的檔案 → 套用 → 失敗時自動還原。
+    /// 呼叫前必須先以 ChangeSet.Precheck 確認沒有被擋下的檔案。
+    /// </summary>
     internal static class UpdateManager
     {
-        private static readonly FileIniDataParser _parser = new FileIniDataParser();
-
-        public static bool ExecuteUpdate()
+        public static HistoryEntry Apply(ChangeSet set, HistoryManager history, string type, string sourceFolder, string rolledBackTo)
         {
-            if (!ValidateFolders(out string remoteFolder, out string localFolder))
-            {
-                Logger.LogInfo("Skipping update due to invalid folder configuration.");
-                return false;
-            }
+            List<FileChange> changes = set.Applicable.ToList();
+            HistoryEntry entry = history.CreateEntry(type, sourceFolder, set.TargetFolder, set.Summary, rolledBackTo);
 
-            Logger.LogInfo("Starting update check...");
+            List<ManifestRow> rows = changes
+                .Select(c => new ManifestRow { Symbol = c.Symbol, Path = c.RelativePath, BeforeExists = c.TargetExists })
+                .ToList();
 
-            string zipPath = "";
-            string updateDetailReportPath = "";
-            string tempUpdateDir = "TempUpdate";
-
+            // 1. 備份：Target 既有的檔案原樣存進 backup.zip，新增的檔案只記錄為 Absent
             try
             {
-                List<UpdateItem> itemsToUpdate = GetPendingUpdates(remoteFolder, localFolder).ToList();
-
-                if (itemsToUpdate.Count == 0)
+                using (ZipArchive archive = ZipFile.Open(entry.ArchivePath, ZipArchiveMode.Create))
                 {
-                    Logger.LogInfo("No updates needed.");
-                    return false;
-                }
-
-                Logger.LogInfo($"Found {itemsToUpdate.Count} items to update.");
-
-                // 1. File Lock Check：檔案被佔用代表程式仍在使用中，屬於正常等待狀態，不記錄為失敗，待下次檢查再試
-                foreach (var item in itemsToUpdate.Where(i => i.Action == "Replace"))
-                {
-                    if (FileUtils.IsFileLocked(item.LocalPath))
+                    for (int i = 0; i < changes.Count; i++)
                     {
-                        Logger.LogWarn($"File is in use: {item.LocalPath}. Update postponed to next check.");
-                        return false;
+                        if (!changes[i].TargetExists)
+                            continue;
+
+                        string path = set.TargetPath(changes[i]);
+                        rows[i].BeforeHash = FileUtils.GetSha256(path);
+                        archive.CreateEntryFromFile(path, HistoryManager.ToArchiveEntryName(changes[i].RelativePath));
                     }
                 }
-
-                // 2. Backup and Temp Store
-                if (Directory.Exists(tempUpdateDir)) Directory.Delete(tempUpdateDir, true);
-                Directory.CreateDirectory(tempUpdateDir);
-
-                // Incremental：只備份即將被覆蓋的檔案；Full：只要有任何差異，就備份本機所有受管理的檔案 (完整快照)
-                BackupMode backupMode = ConfigManager.BackupMode;
-                List<KeyValuePair<string, string>> backupFiles = backupMode == BackupMode.Full
-                    ? GetManagedLocalFiles(localFolder)
-                    : itemsToUpdate.Where(i => i.Action == "Replace").Select(i => new KeyValuePair<string, string>(i.RelativePath, i.LocalPath)).ToList();
-
-                if (backupFiles.Count > 0)
-                {
-                    string dailyDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "AgentLog", DateTime.Now.ToString("yyyy"), DateTime.Now.ToString("MM"), DateTime.Now.ToString("dd"));
-                    Directory.CreateDirectory(dailyDir);
-
-                    string zipName = $"{new DirectoryInfo(localFolder).Name}_{DateTime.Now:yyyyMMddHHmmssfff}.zip";
-                    zipPath = Path.Combine(dailyDir, zipName);
-
-                    using (ZipArchive archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
-                    {
-                        foreach (var file in backupFiles)
-                        {
-                            archive.CreateEntryFromFile(file.Value, file.Key);
-                        }
-                    }
-
-                    foreach (var item in itemsToUpdate.Where(i => i.Action == "Replace"))
-                    {
-                        item.BackupArchive = zipPath;
-                    }
-
-                    Logger.LogInfo($"Backup created ({backupMode}, {backupFiles.Count} files): {zipPath}");
-                }
-
-                // 3. Download/Merge to TempUpdate
-                foreach (var item in itemsToUpdate)
-                {
-                    string tempPath = Path.Combine(tempUpdateDir, item.RelativePath);
-                    Directory.CreateDirectory(Path.GetDirectoryName(tempPath));
-
-                    if (Path.GetExtension(item.RelativePath).Equals(".ini", StringComparison.OrdinalIgnoreCase) && File.Exists(item.LocalPath))
-                    {
-                        MergeIniFiles(item.RemotePath, item.LocalPath, tempPath);
-                    }
-                    else
-                    {
-                        File.Copy(item.RemotePath, tempPath, true);
-                        File.SetLastWriteTime(tempPath, File.GetLastWriteTime(item.RemotePath));
-                    }
-                }
-
-                // 4. Apply
-                foreach (var item in itemsToUpdate)
-                {
-                    string tempPath = Path.Combine(tempUpdateDir, item.RelativePath);
-                    Directory.CreateDirectory(Path.GetDirectoryName(item.LocalPath));
-
-                    if (Path.GetExtension(item.RelativePath).Equals(".ini", StringComparison.OrdinalIgnoreCase) && File.Exists(item.LocalPath))
-                    {
-                        MergeIniFiles(tempPath, item.LocalPath, item.LocalPath); // Final merge into local
-                    }
-                    else
-                    {
-                        File.Copy(tempPath, item.LocalPath, true);
-                        // 保持本機檔案日期與遠端一致（僅供識別，不影響比對結果）
-                        File.SetLastWriteTime(item.LocalPath, File.GetLastWriteTime(item.RemotePath));
-                    }
-                    item.FileSize = new FileInfo(item.LocalPath).Length;
-                    item.Hash = FileUtils.GetSha256(item.LocalPath);
-                }
-
-                updateDetailReportPath = GenerateUpdateReport(itemsToUpdate, "Success", "");
-
-                int iniCount = itemsToUpdate.Count(i => i.RelativePath.EndsWith(".ini", StringComparison.OrdinalIgnoreCase));
-                int overwriteCount = itemsToUpdate.Count - iniCount;
-                GenerateSummaryReport("Success", "", overwriteCount, iniCount, updateDetailReportPath, zipPath);
-
-                Logger.LogInfo("Update completed successfully.");
-
-                if (Directory.Exists(tempUpdateDir)) Directory.Delete(tempUpdateDir, true);
-                return true;
+                HistoryManager.WriteManifest(entry, rows);
             }
             catch (Exception ex)
             {
-                Logger.LogError($"Update failed: {ex.Message}");
-                GenerateSummaryReport("Fail", ex.Message, 0, 0, updateDetailReportPath, zipPath);
+                // 還沒動到 Target，丟掉這筆履歷即可
+                Logger.LogError($"{type} backup failed: {ex.Message}");
+                TryDeleteDirectory(entry.Directory);
+                AppendReport(type, "Fail", ex.Message, set.Summary, set.TargetFolder, "");
+                throw new ApplyFailedException(ex.Message, true, null, ex);
+            }
+            Logger.LogInfo($"{type} backup created: {entry.Directory}");
 
-                if (!string.IsNullOrEmpty(zipPath) && File.Exists(zipPath))
+            // 2. 套用
+            var touched = new List<int>();
+            var restoreArchives = new Dictionary<string, ZipArchive>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                for (int i = 0; i < changes.Count; i++)
                 {
-                    Logger.LogInfo("Attempting to restore from backup...");
-                    try
-                    {
-                        using (ZipArchive archive = ZipFile.OpenRead(zipPath))
-                        {
-                            foreach (ZipArchiveEntry entry in archive.Entries)
-                            {
-                                string destinationPath = Path.Combine(localFolder, entry.FullName);
-                                Directory.CreateDirectory(Path.GetDirectoryName(destinationPath));
-                                entry.ExtractToFile(destinationPath, true);
-                            }
-                        }
-                        Logger.LogInfo("Restoration completed.");
-                    }
-                    catch (Exception restoreEx)
-                    {
-                        Logger.LogError($"Restoration failed: {restoreEx.Message}");
-                    }
+                    // 先記錄再執行：執行到一半失敗的檔案也要還原
+                    touched.Add(i);
+                    ApplyOne(set, changes[i], restoreArchives);
+                    Logger.LogInfo($"  {changes[i].Symbol} {changes[i].RelativePath}");
                 }
-                return false;
+            }
+            catch (Exception ex)
+            {
+                foreach (ZipArchive archive in restoreArchives.Values) archive.Dispose();
+                restoreArchives.Clear();
+
+                Logger.LogError($"{type} failed: {ex.Message}");
+                bool restored = Revert(set, changes, touched, entry);
+
+                FillAfterState(set, changes, rows);
+                HistoryManager.WriteManifest(entry, rows);
+
+                string keptDirectory = null;
+                if (restored)
+                {
+                    TryDeleteDirectory(entry.Directory);
+                }
+                else
+                {
+                    entry.Status = HistoryEntry.StatusFailed;
+                    history.WriteInfo(entry);
+                    keptDirectory = entry.Directory;
+                }
+
+                AppendReport(type, "Fail", ex.Message, set.Summary, set.TargetFolder, restored ? "" : entry.Id);
+                throw new ApplyFailedException(ex.Message, restored, keptDirectory, ex);
             }
             finally
             {
-                if (Directory.Exists(tempUpdateDir)) Directory.Delete(tempUpdateDir, true);
+                foreach (ZipArchive archive in restoreArchives.Values) archive.Dispose();
             }
+
+            // 3. 記錄異動後狀態
+            FillAfterState(set, changes, rows);
+            HistoryManager.WriteManifest(entry, rows);
+            entry.Status = HistoryEntry.StatusSuccess;
+            history.WriteInfo(entry);
+
+            AppendReport(type, "Success", "", set.Summary, set.TargetFolder, entry.Id);
+            Logger.LogInfo($"{type} completed: {set.Summary}");
+            return entry;
         }
 
-        private static bool ValidateFolders(out string remoteFolder, out string localFolder)
+        private static void ApplyOne(ChangeSet set, FileChange change, Dictionary<string, ZipArchive> restoreArchives)
         {
-            remoteFolder = ConfigManager.RemoteFolder;
-            localFolder = ConfigManager.LocalFolder;
+            string targetPath = set.TargetPath(change);
 
-            if (string.IsNullOrEmpty(remoteFolder) || string.IsNullOrEmpty(localFolder))
+            switch (change.Action)
             {
-                Logger.LogInfo("RemoteFolder or LocalFolder not defined.");
-                return false;
-            }
+                case ChangeAction.Copy:
+                    Directory.CreateDirectory(Path.GetDirectoryName(targetPath));
+                    File.Copy(change.SourcePath, targetPath, true);
+                    break;
 
-            if (!Directory.Exists(remoteFolder))
-            {
-                Logger.LogError($"RemoteFolder not found: {remoteFolder}");
-                return false;
-            }
+                case ChangeAction.MergeIni:
+                    IniUtils.MergeFiles(change.SourcePath, targetPath);
+                    break;
 
-            return true;
-        }
+                case ChangeAction.Restore:
+                    if (!restoreArchives.TryGetValue(change.RestoreArchive, out ZipArchive archive))
+                    {
+                        archive = ZipFile.OpenRead(change.RestoreArchive);
+                        restoreArchives[change.RestoreArchive] = archive;
+                    }
 
-        private static IEnumerable<UpdateItem> GetPendingUpdates(string remoteFolder, string localFolder)
-        {
-            var remoteFiles = GetFileList(remoteFolder);
-            var syncRuleManager = new SyncRuleManager();
+                    ZipArchiveEntry zipEntry = archive.GetEntry(HistoryManager.ToArchiveEntryName(change.RelativePath));
+                    if (zipEntry == null)
+                        throw new InvalidDataException($"'{change.RelativePath}' not found in {change.RestoreArchive}");
 
-            // 過濾遠端檔案
-            var filteredRemoteRelativePaths = syncRuleManager.FilterFiles(remoteFiles.Keys).ToList();
+                    Directory.CreateDirectory(Path.GetDirectoryName(targetPath));
+                    zipEntry.ExtractToFile(targetPath, true);
+                    break;
 
-            foreach (var relativePath in filteredRemoteRelativePaths)
-            {
-                string remoteFullPath = remoteFiles[relativePath];
-                string localFullPath = Path.Combine(localFolder, relativePath);
-
-                if (!File.Exists(localFullPath))
-                {
-                    yield return new UpdateItem { Action = "New", RelativePath = relativePath, RemotePath = remoteFullPath, LocalPath = localFullPath };
-                }
-                else if (ShouldUpdate(remoteFullPath, localFullPath))
-                {
-                    yield return new UpdateItem { Action = "Replace", RelativePath = relativePath, RemotePath = remoteFullPath, LocalPath = localFullPath };
-                }
+                case ChangeAction.Delete:
+                    File.Delete(targetPath);
+                    break;
             }
         }
 
         /// <summary>
-        /// 取得本機資料夾中符合 IncludeList / ExcludeList 規則的檔案 (相對路徑, 完整路徑)。
+        /// 把已處理過的檔案還原成套用前的狀態：原本存在的從這次的 backup.zip 解回，原本不存在的刪除。
         /// </summary>
-        private static List<KeyValuePair<string, string>> GetManagedLocalFiles(string localFolder)
+        private static bool Revert(ChangeSet set, List<FileChange> changes, List<int> touched, HistoryEntry entry)
         {
-            if (!Directory.Exists(localFolder))
-                return new List<KeyValuePair<string, string>>();
-
-            var localFiles = GetFileList(localFolder);
-            return new SyncRuleManager().FilterFiles(localFiles.Keys)
-                .Select(relativePath => new KeyValuePair<string, string>(relativePath, localFiles[relativePath]))
-                .ToList();
-        }
-
-        public static Dictionary<string, string> GetFileList(string folder)
-        {
-            var files = Directory.GetFiles(folder, "*", SearchOption.AllDirectories);
-            return files.ToDictionary(f => f.Substring(folder.Length).TrimStart(Path.DirectorySeparatorChar), f => f);
-        }
-
-        public static bool ShouldUpdate(string remotePath, string localPath)
-        {
-            if (Path.GetExtension(remotePath).Equals(".ini", StringComparison.OrdinalIgnoreCase))
+            Logger.LogInfo("Restoring files touched before the failure...");
+            try
             {
-                var remoteIni = _parser.ReadFile(remotePath);
-                var localIni = _parser.ReadFile(localPath);
-
-                foreach (var section in remoteIni.Sections)
+                using (ZipArchive backup = ZipFile.OpenRead(entry.ArchivePath))
                 {
-                    if (!localIni.Sections.ContainsSection(section.SectionName)) return true;
-                    foreach (var key in section.Keys)
+                    foreach (int i in Enumerable.Reverse(touched))
                     {
-                        if (!localIni.Sections[section.SectionName].ContainsKey(key.KeyName)) return true;
+                        string path = set.TargetPath(changes[i]);
+                        if (changes[i].TargetExists)
+                        {
+                            backup.GetEntry(HistoryManager.ToArchiveEntryName(changes[i].RelativePath)).ExtractToFile(path, true);
+                        }
+                        else if (File.Exists(path))
+                        {
+                            File.Delete(path);
+                        }
                     }
                 }
-                return false;
-            }
-
-            // 只以內容判斷：大小不同即更新，大小相同再比 Hash；修改日期不列入判斷
-            if (new FileInfo(remotePath).Length != new FileInfo(localPath).Length)
-            {
+                Logger.LogInfo("Restoration completed.");
                 return true;
             }
-
-            return FileUtils.GetSha256(remotePath) != FileUtils.GetSha256(localPath);
+            catch (Exception ex)
+            {
+                Logger.LogError($"Restoration failed: {ex.Message}");
+                return false;
+            }
         }
 
-        public static void MergeIniFiles(string sourcePath, string targetPath, string outputPath)
+        private static void FillAfterState(ChangeSet set, List<FileChange> changes, List<ManifestRow> rows)
         {
-            var sourceIni = _parser.ReadFile(sourcePath);
-            var targetIni = _parser.ReadFile(targetPath);
-
-            foreach (var section in sourceIni.Sections)
+            for (int i = 0; i < changes.Count; i++)
             {
-                if (!targetIni.Sections.ContainsSection(section.SectionName))
+                string path = set.TargetPath(changes[i]);
+                rows[i].AfterExists = File.Exists(path);
+                try
                 {
-                    targetIni.Sections.AddSection(section.SectionName);
+                    rows[i].AfterHash = rows[i].AfterExists ? FileUtils.GetSha256(path) : "";
                 }
-                foreach (var key in section.Keys)
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    targetIni[section.SectionName][key.KeyName] = key.Value;
+                    // 讀不到就留空，退版時不做「是否被手動改過」的判斷
+                    rows[i].AfterHash = "";
                 }
             }
-            _parser.WriteFile(outputPath, targetIni);
         }
 
-        private static string GenerateUpdateReport(List<UpdateItem> items, string overallStatus, string overallMemo)
+        private static void TryDeleteDirectory(string directory)
         {
-            string dailyDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "AgentLog", DateTime.Now.ToString("yyyy"), DateTime.Now.ToString("MM"), DateTime.Now.ToString("dd"));
-            Directory.CreateDirectory(dailyDir);
-            string reportPath = Path.Combine(dailyDir, $"UpdateReportDetail_{DateTime.Now:yyyyMMddHHmmss}.csv");
-
-            StringBuilder csv = new StringBuilder();
-            csv.Append('\uFEFF'); // BOM
-            csv.AppendLine("Action,LocalPath,RemotePath,FileSize,Hash,BackupArchive,Memo");
-
-            foreach (var item in items)
+            try
             {
-                string action = overallStatus == "Fail" ? "Fail" : item.Action;
-                string memo = overallStatus == "Fail" ? overallMemo : item.Memo;
-
-                csv.AppendLine($"{FileUtils.EscapeCsv(action)},{FileUtils.EscapeCsv(item.LocalPath)},{FileUtils.EscapeCsv(item.RemotePath)},{item.FileSize},{item.Hash},{FileUtils.EscapeCsv(item.BackupArchive)},{FileUtils.EscapeCsv(memo)}");
+                Directory.Delete(directory, true);
             }
-
-            File.WriteAllText(reportPath, csv.ToString(), Encoding.UTF8);
-            Logger.LogInfo($"Detail update report generated: {reportPath}");
-            return reportPath;
-        }
-
-        private static void GenerateSummaryReport(string result, string errorMsg, int overwriteCount, int iniCount, string detailReportPath, string backupPath)
-        {
-            string reportPath = "./UpdateReport.csv";
-            bool exists = File.Exists(reportPath);
-
-            StringBuilder csv = new StringBuilder();
-            if (!exists)
+            catch (Exception ex)
             {
-                csv.Append('\uFEFF'); // BOM
-                csv.AppendLine("Date,Time,Result,ErrorMessage,OverwriteCount,IniChangeCount,BackupHash,BackupSize,BackupPath,DetailReportPath");
+                Logger.LogWarn($"Cannot delete {directory}: {ex.Message}");
             }
-
-            string date = DateTime.Now.ToString("yyyy/MM/dd");
-            string time = DateTime.Now.ToString("HH:mm:ss");
-            var backupSize = File.Exists(backupPath) ? new FileInfo(backupPath).Length : 0;
-            var backupHash = File.Exists(backupPath) ? FileUtils.GetSha256(backupPath) : "";
-
-            csv.AppendLine($"{FileUtils.EscapeCsv(date)},{FileUtils.EscapeCsv(time)},{FileUtils.EscapeCsv(result)},{FileUtils.EscapeCsv(errorMsg)},{overwriteCount},{iniCount},{backupHash},{backupSize},{FileUtils.EscapeCsv(backupPath)},{FileUtils.EscapeCsv(detailReportPath)}");
-
-            File.AppendAllText(reportPath, csv.ToString(), Encoding.UTF8);
-            Logger.LogInfo("Summary update report updated.");
         }
 
-        private class UpdateItem
+        /// <summary>
+        /// 於執行檔資料夾的 UpdateReport.csv 追加一筆摘要（UTF-8 with BOM）。
+        /// </summary>
+        private static void AppendReport(string type, string result, string errorMessage, string summary, string targetFolder, string historyId)
         {
-            public string Action { get; set; }
-            public string RelativePath { get; set; }
-            public string LocalPath { get; set; }
-            public string RemotePath { get; set; }
-            public long FileSize { get; set; }
-            public string Hash { get; set; }
-            public string BackupArchive { get; set; }
-            public string Memo { get; set; }
+            try
+            {
+                string reportPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "UpdateReport.csv");
+                var csv = new StringBuilder();
+                if (!File.Exists(reportPath))
+                {
+                    csv.Append('﻿');
+                    csv.AppendLine("Date,Time,Type,Result,ErrorMessage,Summary,Target,HistoryId");
+                }
+
+                DateTime now = DateTime.Now;
+                csv.AppendLine(string.Join(",",
+                    now.ToString("yyyy/MM/dd"),
+                    now.ToString("HH:mm:ss"),
+                    type,
+                    result,
+                    FileUtils.EscapeCsv(errorMessage),
+                    FileUtils.EscapeCsv(summary),
+                    FileUtils.EscapeCsv(targetFolder),
+                    historyId));
+
+                File.AppendAllText(reportPath, csv.ToString(), new UTF8Encoding(false));
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarn($"Cannot write UpdateReport.csv: {ex.Message}");
+            }
         }
     }
 }

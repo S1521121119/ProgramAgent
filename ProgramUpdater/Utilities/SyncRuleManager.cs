@@ -1,4 +1,4 @@
-using DotNet.Globbing;
+﻿using DotNet.Globbing;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -38,18 +38,29 @@ namespace ProgramUpdater.Utilities
             "#   - 特殊字元請用中括號跳脫，例如 [*]、[?]、[[]\r\n" +
             "#   - 以 # 開頭的行為註解，空行會被忽略\r\n";
 
+        /// <summary>
+        /// 讀取執行檔旁的 IncludeList.txt / ExcludeList.txt，不存在時自動產生範本。
+        /// </summary>
         public SyncRuleManager()
+            : this(
+                LoadOrGenerate(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "IncludeList.txt"),
+                    "# IncludeList.txt\r\n" +
+                    RuleSyntaxHelp +
+                    ".\\**\r\n"),
+                LoadOrGenerate(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ExcludeList.txt"),
+                    "# ExcludeList.txt\r\n" +
+                    RuleSyntaxHelp +
+                    ".\\**\\*.log\r\n"))
         {
-            // Auto-Provisioning
-            _includeRules = LoadOrGenerate("IncludeList.txt",
-                "# IncludeList.txt\r\n" +
-                RuleSyntaxHelp +
-                ".\\**\r\n");
+        }
 
-            _excludeRules = LoadOrGenerate("ExcludeList.txt",
-                "# ExcludeList.txt\r\n" +
-                RuleSyntaxHelp +
-                ".\\**\\*.log\r\n");
+        /// <summary>
+        /// 直接指定規則（已去除註解與空行）。
+        /// </summary>
+        public SyncRuleManager(string[] includeRules, string[] excludeRules)
+        {
+            _includeRules = includeRules;
+            _excludeRules = excludeRules;
 
             // 在建構子就決定好是否為全量模式
             _isFullMode = _includeRules.Length == 0 || _includeRules.Any(r => NormalizeRulePath(r) == "**");

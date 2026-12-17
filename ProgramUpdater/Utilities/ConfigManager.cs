@@ -1,53 +1,41 @@
-using IniParser;
-using IniParser.Model;
+﻿using IniParser.Model;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
 
 namespace ProgramUpdater.Utilities
 {
     /// <summary>
-    /// 更新前的備份範圍。
+    /// 讀寫執行檔旁的 Config.ini。所有路徑以執行檔資料夾為基準，從其他工作目錄呼叫也會讀到同一份設定。
     /// </summary>
-    public enum BackupMode
-    {
-        /// <summary>只備份即將被覆蓋的檔案。</summary>
-        Incremental,
-
-        /// <summary>只要有任何檔案需要更新，就備份本機所有受管理的檔案。</summary>
-        Full,
-    }
-
     internal static class ConfigManager
     {
-        private static readonly FileIniDataParser ConfigDataParser = new FileIniDataParser();
+        private const string SystemSection = "System";
+        private const string DefaultHistoryFolderName = "History";
+
         private static IniData Config;
-        private static readonly string ConfigFilePath = "Config.ini";
 
-        public static bool RequireAdmin => bool.TryParse(Config["System"]["RequireAdmin"]?.Trim(), out bool requireAdmin) && requireAdmin;
-        public static string LocalFolder => Config["System"]["LocalFolder"];
-        public static string RemoteFolder => Config["System"]["RemoteFolder"];
+        public static string BaseDirectory => AppDomain.CurrentDomain.BaseDirectory;
 
-        /// <summary>
-        /// 更新前的備份範圍；未設定或無法辨識時使用 Incremental。
-        /// </summary>
-        public static BackupMode BackupMode => Enum.TryParse(Config["System"]["BackupMode"]?.Trim(), true, out BackupMode mode) && Enum.IsDefined(typeof(BackupMode), mode) ? mode : BackupMode.Incremental;
+        public static string ConfigFilePath => Path.Combine(BaseDirectory, "Config.ini");
 
-        private const int DefaultUpdateCheckIntervalMinutes = 5;
+        public static string SourceFolder => ResolvePath(Config[SystemSection]["SourceFolder"]);
+
+        public static string TargetFolder => ResolvePath(Config[SystemSection]["TargetFolder"]);
 
         /// <summary>
-        /// 定期檢查遠端更新的間隔（分鐘）；未設定或非正整數時使用預設值。
+        /// 履歷資料夾；未設定時使用執行檔旁的 History 資料夾。
         /// </summary>
-        public static int UpdateCheckIntervalMinutes => GetPositiveInt("Timer", "UpdateCheckIntervalMinutes", DefaultUpdateCheckIntervalMinutes);
+        public static string HistoryFolder => ResolvePath(Config[SystemSection]["HistoryFolder"]) ?? Path.Combine(BaseDirectory, DefaultHistoryFolderName);
 
         /// <summary>
         /// 各 Section 的註解（寫在 [Section] 上方），依 IniComment 規範為純文字。
         /// </summary>
         private static readonly Dictionary<string, string[]> SectionComments = new Dictionary<string, string[]>
         {
-            ["System"] = new[] { "系統設定" },
-            ["Timer"] = new[] { "更新檢查的時間設定" },
+            [SystemSection] = new[] { "系統設定" },
         };
 
         /// <summary>
@@ -55,101 +43,93 @@ namespace ProgramUpdater.Utilities
         /// </summary>
         private static readonly (string Section, string Key, string[] Comments)[] KeyComments =
         {
-            ("System", "RequireAdmin", new[]
+            (SystemSection, "SourceFolder", new[]
             {
-                "Name: Require Admin",
+                "Name: Source Folder",
                 "Description:",
-                "  是否需要以系統管理員身分執行",
-                "Type: Bool",
-            }),
-            ("System", "LocalFolder", new[]
-            {
-                "Name: Local Folder",
-                "Description:",
-                "  本機程式所在的資料夾，更新時會將檔案同步到這裡",
+                "  更新檔的來源資料夾（例如編譯輸出或隨身碟）",
+                "  相對路徑以執行檔資料夾為基準",
                 "Type: Text",
             }),
-            ("System", "RemoteFolder", new[]
+            (SystemSection, "TargetFolder", new[]
             {
-                "Name: Remote Folder",
+                "Name: Target Folder",
                 "Description:",
-                "  擺放更新檔的來源資料夾",
+                "  要被更新的程式資料夾",
+                "  相對路徑以執行檔資料夾為基準",
                 "Type: Text",
             }),
-            ("System", "BackupMode", new[]
+            (SystemSection, "HistoryFolder", new[]
             {
-                "Name: Backup Mode",
+                "Name: History Folder",
                 "Description:",
-                "  更新前的備份範圍，沒有任何檔案需要更新時一律不備份",
-                "  未設定或無法辨識時使用預設值 Incremental",
-                "Type: Enum",
-                "Option:{Incremental|Full}",
-                "  Incremental: 只備份即將被覆蓋的檔案",
-                "  Full: 只要有任何檔案需要更新，就備份本機所有受管理的檔案 (依 IncludeList / ExcludeList)",
-            }),
-            ("Timer", "UpdateCheckIntervalMinutes", new[]
-            {
-                "Name: Update Check Interval Minutes",
-                "Description:",
-                "  定期檢查遠端更新的間隔（分鐘）",
-                $"  未設定或非正整數時使用預設值 {DefaultUpdateCheckIntervalMinutes}",
-                "Type: Int",
-                "Min: 1",
+                "  更新履歷（備份與異動清單）的存放位置，退版時從這裡還原",
+                "  留白時使用執行檔旁的 History 資料夾；相對路徑以執行檔資料夾為基準",
+                "Type: Text",
             }),
         };
+
+        /// <summary>
+        /// 已不使用的設定，載入時自動移除。
+        /// </summary>
+        private static readonly string[] ObsoleteSystemKeys = { "RequireAdmin", "BackupMode", "LocalFolder", "RemoteFolder" };
+        private static readonly string[] ObsoleteSections = { "Timer", "Program" };
 
         public static void Load()
         {
             if (!File.Exists(ConfigFilePath))
             {
-                // Logger.LogWarn("Config.ini not found. Creating default.");
                 Config = new IniData();
-                Config["System"]["RequireAdmin"] = "false";
-                Config["System"]["LocalFolder"] = "";
-                Config["System"]["RemoteFolder"] = "";
-                Config["System"]["BackupMode"] = BackupMode.Incremental.ToString();
-                Config["Timer"]["UpdateCheckIntervalMinutes"] = DefaultUpdateCheckIntervalMinutes.ToString();
+                foreach (var (section, key, _) in KeyComments)
+                {
+                    Config[section][key] = "";
+                }
 
                 ApplyComments();
                 Save();
+                return;
             }
-            else
+
+            Config = IniUtils.Read(ConfigFilePath, out _);
+            bool changed = false;
+            KeyDataCollection system = Config[SystemSection];
+
+            // 從 ProgramAgent 的設定檔沿用路徑：RemoteFolder → SourceFolder、LocalFolder → TargetFolder
+            changed |= Migrate(system, "RemoteFolder", "SourceFolder");
+            changed |= Migrate(system, "LocalFolder", "TargetFolder");
+
+            foreach (var (section, key, _) in KeyComments)
             {
-                Config = ConfigDataParser.ReadFile(ConfigFilePath);
-
-                bool changed = false;
-
-                if (!Config["System"].ContainsKey("RequireAdmin"))
+                if (!Config[section].ContainsKey(key))
                 {
-                    Config["System"]["RequireAdmin"] = "false";
+                    Config[section][key] = "";
                     changed = true;
                 }
-
-                if (!Config["System"].ContainsKey("BackupMode"))
-                {
-                    Config["System"]["BackupMode"] = BackupMode.Incremental.ToString();
-                    changed = true;
-                }
-
-                if (!Config["Timer"].ContainsKey("UpdateCheckIntervalMinutes"))
-                {
-                    Config["Timer"]["UpdateCheckIntervalMinutes"] = DefaultUpdateCheckIntervalMinutes.ToString();
-                    changed = true;
-                }
-
-                // 已移除程式管理機制，舊設定檔的 [Program] 與 MonitorIntervalSeconds 一併清除
-                if (Config.Sections.RemoveSection("Program"))
-                    changed = true;
-
-                if (Config["Timer"].RemoveKey("MonitorIntervalSeconds"))
-                    changed = true;
-
-                if (ApplyComments())
-                    changed = true;
-
-                if (changed)
-                    Save();
             }
+
+            foreach (string key in ObsoleteSystemKeys)
+            {
+                changed |= system.RemoveKey(key);
+            }
+
+            foreach (string section in ObsoleteSections)
+            {
+                changed |= Config.Sections.RemoveSection(section);
+            }
+
+            changed |= ApplyComments();
+
+            if (changed)
+                Save();
+        }
+
+        private static bool Migrate(KeyDataCollection keys, string oldKey, string newKey)
+        {
+            if (keys.ContainsKey(newKey) || !keys.ContainsKey(oldKey))
+                return false;
+
+            keys[newKey] = keys[oldKey];
+            return true;
         }
 
         /// <summary>
@@ -189,19 +169,20 @@ namespace ProgramUpdater.Utilities
             return true;
         }
 
-        private static int GetPositiveInt(string section, string key, int defaultValue)
+        /// <summary>
+        /// 空白回傳 null；相對路徑以執行檔資料夾為基準轉成完整路徑。
+        /// </summary>
+        private static string ResolvePath(string value)
         {
-            return int.TryParse(Config[section][key]?.Trim(), out int value) && value > 0 ? value : defaultValue;
-        }
+            if (string.IsNullOrWhiteSpace(value))
+                return null;
 
-        public static void Reload()
-        {
-            Config = ConfigDataParser.ReadFile(ConfigFilePath);
+            return Path.GetFullPath(Path.Combine(BaseDirectory, value.Trim()));
         }
 
         private static void Save()
         {
-            ConfigDataParser.WriteFile(ConfigFilePath, Config);
+            IniUtils.Write(ConfigFilePath, Config, new UTF8Encoding(true));
         }
     }
 }

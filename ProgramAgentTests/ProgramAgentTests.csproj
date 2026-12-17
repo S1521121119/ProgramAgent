@@ -61,6 +61,7 @@
   <ItemGroup>
     <Compile Include="ProgramAgentTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Updater\UpdaterTests.cs" />
     <Compile Include="Utilities\SyncRuleManagerTests.cs" />
   </ItemGroup>
   <ItemGroup>
@@ -70,6 +71,10 @@
     <ProjectReference Include="..\ProgramAgent\ProgramAgent.csproj">
       <Project>{2D2B8AC4-1CF7-467F-B03A-595224AB6038}</Project>
       <Name>ProgramAgent</Name>
+    </ProjectReference>
+    <ProjectReference Include="..\ProgramUpdater\ProgramUpdater.csproj">
+      <Project>{863D0909-D2FA-4720-9030-D0E7DB983A40}</Project>
+      <Name>ProgramUpdater</Name>
     </ProjectReference>
   </ItemGroup>
   <Choose>

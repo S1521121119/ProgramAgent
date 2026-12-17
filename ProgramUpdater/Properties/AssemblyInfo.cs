@@ -19,6 +19,9 @@ using System.Runtime.InteropServices;
 // COM, set the ComVisible attribute to true on that type.
 [assembly: ComVisible(false)]
 
+// 讓單元測試專案可以測試 internal 類別
+[assembly: InternalsVisibleTo("ProgramAgentTests")]
+
 // The following GUID is for the ID of the typelib if this project is exposed to COM
 [assembly: Guid("863d0909-d2fa-4720-9030-d0e7db983a40")]
 
