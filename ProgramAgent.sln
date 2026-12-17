@@ -7,6 +7,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ProgramAgent", "ProgramAgen
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ProgramAgentTests", "ProgramAgentTests\ProgramAgentTests.csproj", "{48673D9A-08DE-4B28-8544-C845F093EECA}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ProgramUpdater", "ProgramUpdater\ProgramUpdater.csproj", "{863D0909-D2FA-4720-9030-D0E7DB983A40}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -21,6 +23,10 @@ Global
 		{48673D9A-08DE-4B28-8544-C845F093EECA}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{48673D9A-08DE-4B28-8544-C845F093EECA}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{48673D9A-08DE-4B28-8544-C845F093EECA}.Release|Any CPU.Build.0 = Release|Any CPU
+		{863D0909-D2FA-4720-9030-D0E7DB983A40}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{863D0909-D2FA-4720-9030-D0E7DB983A40}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{863D0909-D2FA-4720-9030-D0E7DB983A40}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{863D0909-D2FA-4720-9030-D0E7DB983A40}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
