@@ -160,8 +160,6 @@ namespace ProgramUpdater
             string target = ConfigManager.TargetFolder;
             string historyFolder = ConfigManager.HistoryFolder;
 
-            ConsoleUi.PrintFolders(source, target, historyFolder);
-
             ChangeSet set = DiffEngine.Compare(source, target, new SyncRuleManager());
             set.Precheck(historyFolder);
 

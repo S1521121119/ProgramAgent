@@ -142,15 +142,20 @@ namespace ProgramUpdater
 
         private static int Menu()
         {
+            string source = ConfigManager.SourceFolder;
+            string target = ConfigManager.TargetFolder;
+
             while (true)
             {
-                Console.WriteLine();
+                ConsoleUi.PrintHeader(source, target);
+
                 ConsoleUi.Line("===== ProgramUpdater =====", ConsoleColor.Cyan);
                 Console.WriteLine("  1. Check     (list changes)");
                 Console.WriteLine("  2. Update");
                 Console.WriteLine("  3. History");
                 Console.WriteLine("  4. Rollback");
                 Console.WriteLine("  0. Exit");
+                Console.WriteLine("");
                 string choice = ConsoleUi.Prompt("Select: ");
 
                 Console.WriteLine();
@@ -183,6 +188,7 @@ namespace ProgramUpdater
                 Console.WriteLine();
                 if (ConsoleUi.Prompt("Press Enter to return to the menu...") == null)
                     return Commands.ExitOk;
+                Console.Clear();
             }
         }
     }

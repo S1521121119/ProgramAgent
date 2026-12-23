@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace ProgramUpdater.Utilities
@@ -22,6 +23,52 @@ namespace ProgramUpdater.Utilities
         {
             Write(text, color);
             Console.WriteLine();
+        }
+
+        public static void PrintHeader(string source, string target)
+        {
+            void PrintRow(string label, string path)
+            {
+                Console.ForegroundColor = ConsoleColor.Gray;
+                Console.Write($"│  {label,-7}: ");
+
+                string normalPart = string.Empty;
+                string redPart = string.Empty;
+
+                if (string.IsNullOrEmpty(path))
+                {
+                    redPart = "(Empty)";
+                }
+                else if (Directory.Exists(path))
+                {
+                    normalPart = path;
+                }
+                else
+                {
+                    normalPart = path + " ";
+                    redPart = "(Not Exist)";
+                }
+
+                Console.Write(normalPart);
+
+                if (!string.IsNullOrEmpty(redPart))
+                {
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.Write(redPart);
+                }
+
+                // 補齊剩下的空白，確保右邊框線對齊 80 格
+                int padding = Math.Max(0, 80 - normalPart.Length - redPart.Length);
+                Console.ForegroundColor = ConsoleColor.Gray;
+                Console.WriteLine($"{new string(' ', padding)}│");
+                Console.ResetColor();
+            }
+
+            Line("┌───────────────────────────────────────────────────────────────────────────────────────────┐");
+            PrintRow("Source", source);
+            PrintRow("Target", target);
+            Line("└───────────────────────────────────────────────────────────────────────────────────────────┘");
+            Line();
         }
 
         public static void PrintFolders(string source, string target, string history)
